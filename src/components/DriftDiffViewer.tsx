@@ -127,7 +127,7 @@ export function DriftDiffViewer({
             </tr>
           </thead>
           <tbody className="divide-y divide-[#1F2937] bg-[#111827]">
-            {!report || report.flags.length === 0 ? (
+            {!report ? (
               <tr>
                 <td
                   colSpan={4}
@@ -135,11 +135,24 @@ export function DriftDiffViewer({
                 >
                   {loading
                     ? "Running check-drift.mjs..."
-                    : "No flags found. Click 'Run Low-Token CLI Audit' or switch to 'Demo Fixture' to preview drift states."}
+                    : "Click 'Run Low-Token CLI Audit' or switch to 'Demo Fixture' to inspect drift."}
+                </td>
+              </tr>
+            ) : report.drift.length === 0 ? (
+              <tr>
+                <td
+                  colSpan={4}
+                  className="px-4 py-6 text-center text-emerald-300"
+                >
+                  {report.cliError
+                    ? "Audit failed — see CLI error above."
+                    : report.summary.liveFlags > 0
+                      ? `All ${report.summary.liveFlags} live flags are in sync with ${report.snapshotPath} (0 drift rows).`
+                      : "No live flags returned."}
                 </td>
               </tr>
             ) : (
-              report.flags.map((flag) => (
+              report.drift.map((flag) => (
                 <tr
                   key={flag.name}
                   className="transition hover:bg-[#161F33]/60"
@@ -171,8 +184,8 @@ export function DriftDiffViewer({
         </span>
         {report && (
           <span className="font-mono">
-            Live: {report.liveCount} · In Sync: {report.inSyncCount} · Drift:{" "}
-            {report.driftCount}
+            Live: {report.summary.liveFlags} · In Sync: {report.summary.inSync}{" "}
+            · Drift: {report.summary.drifted}
           </span>
         )}
       </div>

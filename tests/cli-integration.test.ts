@@ -271,19 +271,18 @@ describe("Flagsmith CLI integration & exit-0 failure handling", () => {
     expect(res.status).toBe(0);
     const report = JSON.parse(res.stdout);
     expect(report.source).toBe("cli");
-    expect(report.liveCount).toBe(3);
-    expect(report.inSyncCount).toBe(1);
-    expect(report.driftCount).toBe(2);
+    expect(report.summary.liveFlags).toBe(3);
+    expect(report.summary.inSync).toBe(1);
+    expect(report.summary.drifted).toBe(2);
 
     const byName = Object.fromEntries(
-      report.flags.map((f: { name: string; status: string }) => [
+      report.drift.map((f: { name: string; status: string }) => [
         f.name,
         f.status,
       ])
     );
     expect(byName).toEqual({
       checkout_promo_banner: "DRIFTED",
-      promo_discount_pct: "IN_SYNC",
       ai_checkout_assistant: "MISSING_IN_SNAPSHOT",
     });
 

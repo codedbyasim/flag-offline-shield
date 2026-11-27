@@ -201,15 +201,15 @@ describe("Flag Offline Shield Low-Token Drift Scanner (check-drift.mjs)", () => 
     const report = JSON.parse(stdout) as AuditReport;
 
     expect(report.source).toBe("fixture");
-    expect(report.liveCount).toBe(3);
-    expect(report.inSyncCount).toBe(1);
-    expect(report.driftCount).toBe(3);
-    expect(report.unprotectedInits).toBe(1);
-    expect(report.unprotectedCalls).toBe(2);
+    expect(report.summary.liveFlags).toBe(3);
+    expect(report.summary.inSync).toBe(1);
+    expect(report.summary.drifted).toBe(3);
+    expect(report.summary.unprotectedInits).toBe(1);
+    expect(report.summary.unprotectedCalls).toBe(2);
 
-    const byName = new Map(report.flags.map((f) => [f.name, f.status]));
+    const byName = new Map(report.drift.map((f) => [f.name, f.status]));
     expect(byName.get("checkout_promo_banner")).toBe("DRIFTED");
-    expect(byName.get("dark_mode_v2")).toBe("IN_SYNC");
+    expect(byName.has("dark_mode_v2")).toBe(false);
     expect(byName.get("ai_checkout_assistant")).toBe("MISSING_IN_SNAPSHOT");
     expect(byName.get("legacy_banner")).toBe("STALE_IN_SNAPSHOT");
   });

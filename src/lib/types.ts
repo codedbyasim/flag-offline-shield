@@ -11,7 +11,7 @@ export interface FlagValuePair {
 
 export interface FlagDriftItem {
   name: string;
-  status: DriftStatus;
+  status: Exclude<DriftStatus, "IN_SYNC">;
   live: FlagValuePair | null;
   local: FlagValuePair | null;
 }
@@ -21,29 +21,35 @@ export interface CallSiteFinding {
   line: number;
   call: string;
   flagName: string | null;
-  hasInlineFallback: boolean;
+  reason: string;
 }
 
 export interface SdkInitFinding {
   file: string;
   line: number;
   init: string;
-  hasOfflineDefaults: boolean;
+  reason: string;
+}
+
+export interface AuditSummary {
+  liveFlags: number;
+  inSync: number;
+  drifted: number;
+  scannedFiles: number;
+  totalInits: number;
+  unprotectedInits: number;
+  totalCalls: number;
+  unprotectedCalls: number;
 }
 
 export interface AuditReport {
   source: "cli" | "fixture";
   snapshotPath: string;
   snapshotExists: boolean;
-  liveCount: number;
-  inSyncCount: number;
-  driftCount: number;
-  unprotectedCalls: number;
-  unprotectedInits: number;
-  flags: FlagDriftItem[];
+  summary: AuditSummary;
   drift: FlagDriftItem[];
-  sdkInits: SdkInitFinding[];
-  callSites: CallSiteFinding[];
+  unprotectedInits: SdkInitFinding[];
+  unprotectedCalls: CallSiteFinding[];
   cliError?: string;
   auditedAt?: string;
 }

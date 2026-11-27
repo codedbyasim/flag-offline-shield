@@ -34,16 +34,25 @@ flagsmith flag list --json --jq '[.[] | {name: .feature, enabled, value}]'
 Only `{name, enabled, value}` enters agent context.
 
 ### Step 2: Codebase Fallback & Offline Drift Scan
-Run the bundled zero-dependency drift and fallback scanner:
+Run the bundled TypeScript AST drift and fallback scanner (requires `typescript` in the target project or skill `node_modules`):
 ```bash
 node skills/flag-offline-shield/scripts/check-drift.mjs --src ./src --snapshot ./public/flags.json
 ```
 *(Optional: pass `--live-file <path>` when testing against a fixture JSON file.)*
 
-Inspect the compact JSON output for:
-- **SDK Init Checks (`sdkInits`):** Whether `flagsmith.init()`, `<FlagsmithProvider>`, or `new Flagsmith()` configures `defaultFlags`, `serverState`, or `defaultFlagHandler` / `default_flag_handler`.
-- **Unprotected Call Sites (`callSites`):** Any `hasFeature`, `getValue`, `useFlags`, or `isFeatureEnabled` call missing an inline fallback (`??`, `||`, `default`).
-- **Snapshot Drift (`flags` / `drift`):** Flags categorized as `IN_SYNC`, `DRIFTED`, `MISSING_IN_SNAPSHOT`, or `STALE_IN_SNAPSHOT` compared to `public/flags.json`.
+The output is intentionally compact — a `summary` object plus **only problem rows** (zero duplicated arrays):
+- **`summary`:** Counts for `liveFlags`, `inSync`, `drifted`, `scannedFiles`, `totalInits`, `unprotectedInits`, `totalCalls`, `unprotectedCalls`.
+- **`drift`:** Only non-`IN_SYNC` flags (`DRIFTED`, `MISSING_IN_SNAPSHOT`, `STALE_IN_SNAPSHOT`).
+- **`unprotectedInits`:** Only SDK initializations (`flagsmith.init()`, `createFlagsmithInstance().init()`, `<FlagsmithProvider>`, `new Flagsmith()`) missing `defaultFlags`, `state`, `serverState`, `defaultFlagHandler`, or `offlineHandler` (supports multi-line calls and same-file `const` config objects).
+- **`unprotectedCalls`:** Only Flagsmith-typed/imported `hasFeature`, `getValue`, `isFeatureEnabled`, `getFeatureValue`, and `useFlags` calls missing an inline fallback (`??` / `||` / ternary) or explicit `{ fallback }` option. Non-Flagsmith `.getValue()` calls are ignored, and options like `{ json: true }`, `{ skipAnalytics: true }`, or bare second arguments are **not** treated as fallbacks.
+
+#### Scanner Limitations (What It Does NOT Detect)
+- Dynamic flag names computed at runtime (e.g., `flagsmith.getValue(keyVar)` — reported with `flagName: null`).
+- Flagsmith instances passed across files via untyped (`any`) parameters, dependency injection containers, or multi-hop re-export chains beyond direct exported instances/types.
+- Fallbacks applied indirectly in an outer caller of a wrapper function.
+- Config objects imported from another file (only inline object literals and same-file `const` object literals are inspected).
+- Non-JS/TS SDKs (Python, Go, Java, Ruby, etc.).
+- Whether a chosen fallback value is semantically correct for your business domain.
 
 ### Step 3: Pause for Human Approval (Mandatory Gate)
 Present a concise **Audit Impact Table** to the developer:

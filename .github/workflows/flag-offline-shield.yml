@@ -64,7 +64,7 @@ jobs:
               --snapshot ./fixtures/sample-app/public/flags.json \
               --live-file ./fixtures/sample-app/live-flags.fixture.json > drift-report.json
           fi
-          node -e 'const r = JSON.parse(require("node:fs").readFileSync("drift-report.json","utf8")); if (!r || typeof r.liveCount !== "number") process.exit(1);'
+          node -e 'const r = JSON.parse(require("node:fs").readFileSync("drift-report.json","utf8")); if (!r || typeof r.summary?.liveFlags !== "number") process.exit(1);'
           cat drift-report.json
 
       - name: Publish Step Summary

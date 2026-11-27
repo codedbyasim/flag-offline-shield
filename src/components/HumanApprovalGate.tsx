@@ -28,17 +28,15 @@ export function HumanApprovalGate({
   const [showPrPreview, setShowPrPreview] = useState(false);
   const [copiedPr, setCopiedPr] = useState(false);
 
-  const unprotectedCalls =
-    report?.callSites.filter((c) => !c.hasInlineFallback) ?? [];
-  const unprotectedInits =
-    report?.sdkInits.filter((s) => !s.hasOfflineDefaults) ?? [];
+  const unprotectedCalls = report?.unprotectedCalls ?? [];
+  const unprotectedInits = report?.unprotectedInits ?? [];
 
   const prCommand = [
     "git checkout -b chore/flag-offline-shield-sync",
-    "flagsmith eval --js > public/flags.json",
+    "flagsmith eval --js > public/flags.json.tmp && mv public/flags.json.tmp public/flags.json",
     "git add public/flags.json src/",
     'git commit -m "chore(flags): sync offline defaults & harden fallbacks"',
-    `gh pr create --title "chore(flags): sync offline defaults & harden Flagsmith fallbacks" --body "Synced ${report?.liveCount ?? 0} live flags, resolved ${report?.driftCount ?? 0} drift items, and verified zero-crash outage resilience."`,
+    `gh pr create --title "chore(flags): sync offline defaults & harden Flagsmith fallbacks" --body "Synced ${report?.summary.liveFlags ?? 0} live flags, resolved ${report?.summary.drifted ?? 0} drift items."`,
   ].join(" && \\\n  ");
 
   async function handleApproveAndSync() {
