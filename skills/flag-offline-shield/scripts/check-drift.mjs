@@ -56,11 +56,11 @@ const jqExpr = "[.[] | {name: .feature, enabled, value}]";
 
 const FLAGSMITH_MODULE_RE = /^(@flagsmith\/)?flagsmith(\/|$)|^flagsmith-nodejs$/;
 const FLAGSMITH_TYPE_NAMES = new Set(["IFlagsmith", "Flagsmith"]);
+const BOOLEAN_FLAG_METHODS = new Set(["hasFeature", "isFeatureEnabled"]);
+const VALUE_FLAG_METHODS = new Set(["getValue", "getFeatureValue"]);
 const FLAG_READ_METHODS = new Set([
-  "hasFeature",
-  "getValue",
-  "isFeatureEnabled",
-  "getFeatureValue",
+  ...BOOLEAN_FLAG_METHODS,
+  ...VALUE_FLAG_METHODS,
 ]);
 const OFFLINE_DEFAULT_KEYS = new Set([
   "defaultFlags",
@@ -1181,6 +1181,12 @@ function scanSingleFile(filePath, sourceFile, projectIndex) {
           }
         } else if (FLAG_READ_METHODS.has(methodName) && isFlagsmithReceiver(receiver)) {
           totalCalls += 1;
+          // hasFeature() / isFeatureEnabled() always return a boolean (false when absent),
+          // so they are never nullish/unprotected in `if`, `&&`, `!`, or standalone use.
+          // Use `{ fallback: true }` only when a feature should intentionally fail open.
+          if (BOOLEAN_FLAG_METHODS.has(methodName)) {
+            return;
+          }
           const flagName = getStringLiteralValue(node.arguments[0]);
           const hasFallback =
             isWrappedInInlineFallback(node) ||

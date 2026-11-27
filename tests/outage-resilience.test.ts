@@ -205,7 +205,7 @@ describe("Flag Offline Shield Low-Token Drift Scanner (check-drift.mjs)", () => 
     expect(report.summary.inSync).toBe(1);
     expect(report.summary.drifted).toBe(3);
     expect(report.summary.unprotectedInits).toBe(1);
-    expect(report.summary.unprotectedCalls).toBe(2);
+    expect(report.summary.unprotectedCalls).toBe(1);
 
     const byName = new Map(report.drift.map((f) => [f.name, f.status]));
     expect(byName.get("checkout_promo_banner")).toBe("DRIFTED");

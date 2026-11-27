@@ -62,7 +62,7 @@ describe("TypeScript AST Drift & Fallback Scanner (check-drift.mjs)", () => {
       totalInits: 1,
       unprotectedInits: 1,
       totalCalls: 3,
-      unprotectedCalls: 2,
+      unprotectedCalls: 1,
     });
 
     // Only non-IN_SYNC rows appear in drift (dark_mode_v2 is IN_SYNC so excluded)
@@ -152,17 +152,31 @@ describe("TypeScript AST Drift & Fallback Scanner (check-drift.mjs)", () => {
     );
 
     expect(report.summary.totalCalls).toBe(7);
-    expect(report.summary.unprotectedCalls).toBe(5);
+    expect(report.summary.unprotectedCalls).toBe(4);
     expect(report.unprotectedCalls.map((c) => c.flagName)).toEqual([
       "json_config",
       "promo_banner",
       "discount_pct",
-      "ai_assistant",
       "named_default_var",
     ]);
   });
 
-  it("fixture 6: handles useFlags() destructuring, object access, and traits 2nd arg correctly", () => {
+  it("fixture 6: does NOT report boolean hasFeature() in if, &&, !, standalone, or { fallback: true }", () => {
+    const report = runScannerOn(
+      path.join(
+        ROOT_DIR,
+        "fixtures",
+        "scanner-cases",
+        "has-feature-boolean.ts"
+      )
+    );
+
+    expect(report.summary.totalCalls).toBe(5);
+    expect(report.summary.unprotectedCalls).toBe(0);
+    expect(report.unprotectedCalls).toEqual([]);
+  });
+
+  it("fixture 7: handles useFlags() destructuring, object access, and traits 2nd arg correctly", () => {
     const report = runScannerOn(
       path.join(ROOT_DIR, "fixtures", "scanner-cases", "use-flags-hook.tsx")
     );
@@ -189,12 +203,15 @@ describe("TypeScript AST Drift & Fallback Scanner (check-drift.mjs)", () => {
       init: "instance.init()",
     });
 
-    // Also verifies cross-file typed SdkEvalResult.instance calls in SplitComparisonHero.tsx
-    expect(report.summary.totalCalls).toBe(8);
-    expect(report.summary.unprotectedCalls).toBe(4);
+    // Cross-file typed SdkEvalResult.instance calls in SplitComparisonHero.tsx:
+    // 2 hasFeature (boolean, not flagged) + 2 protected getValue + 2 unprotected getValue
+    expect(report.summary.totalCalls).toBe(6);
+    expect(report.summary.unprotectedCalls).toBe(2);
     expect(
       report.unprotectedCalls.every(
-        (c) => c.file === "src/components/SplitComparisonHero.tsx"
+        (c) =>
+          c.file === "src/components/SplitComparisonHero.tsx" &&
+          c.call === "getValue"
       )
     ).toBe(true);
   });

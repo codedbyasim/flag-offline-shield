@@ -84,9 +84,9 @@ function CheckoutPromoView({
   evalResult,
   useInlineFallbacks,
 }: CheckoutPromoViewProps) {
-  const showPromo = useInlineFallbacks
-    ? (evalResult.instance.hasFeature("checkout_promo_banner") ?? false)
-    : evalResult.instance.hasFeature("checkout_promo_banner");
+  // hasFeature() always returns a boolean (false when missing); pass `{ fallback: true }`
+  // only if you explicitly want a feature to fail open without defaultFlags.
+  const showPromo = evalResult.instance.hasFeature("checkout_promo_banner");
 
   const promoValue = useInlineFallbacks
     ? (evalResult.instance.getValue("checkout_promo_banner") ?? "Standard Pricing")
@@ -96,9 +96,7 @@ function CheckoutPromoView({
     ? (evalResult.instance.getValue("promo_discount_pct") ?? 0)
     : evalResult.instance.getValue("promo_discount_pct");
 
-  const aiAssist = useInlineFallbacks
-    ? (evalResult.instance.hasFeature("ai_checkout_assistant") ?? false)
-    : evalResult.instance.hasFeature("ai_checkout_assistant");
+  const aiAssist = evalResult.instance.hasFeature("ai_checkout_assistant");
 
   const badge = getSourceBadge(evalResult);
 

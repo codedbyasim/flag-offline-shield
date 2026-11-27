@@ -28,7 +28,7 @@
      - Detects `4` snapshot drift items (`DRIFTED`, `MISSING_IN_SNAPSHOT`, `STALE_IN_SNAPSHOT`)
      - Detects `1` unprotected `createFlagsmithInstance().init()` and `4` unprotected Flagsmith calls (including `{ skipAnalytics: true }` not fooled as a fallback), while ignoring unrelated `cart.getValue("currency")`!
   3. Agent prints the **Impact Table** and STOPS at **Human Approval Gate #1**.
-  4. Approve in chat -> agent branches (`chore/flag-offline-shield-sync`), runs `scripts/bake-snapshot.mjs` (validates `flagsmith eval --js` before atomic write), patches `src/checkout.ts` with `defaultFlags` from `public/flags.json` + neutral inline fallbacks (`?? false`, `?? ""`, `?? 0`).
+  4. Approve in chat -> agent branches (`chore/flag-offline-shield-sync`), runs `scripts/bake-snapshot.mjs` (validates `flagsmith eval --js` before atomic write), patches `src/checkout.ts` with `defaultFlags` from `public/flags.json` + neutral inline fallbacks (`?? ""`, `?? 0`, or `{ fallback: true }` on `hasFeature` only when failing open).
   5. Agent runs bundled standalone `scripts/verify-outage.mjs --snapshot ./public/flags.json` (no Vitest needed): show `passed: true`, local mock HTTP server positive control (`sdkSource: "SERVER"`), unprotected outage (`sdkSource: "NONE"`, real `fetch failed`), and shielded outage (`sdkSource: "DEFAULT_FLAGS"`, `3/3` flags verified).
   6. Agent re-runs `check-drift.mjs` (`drifted: 0`, `unprotectedInits: 0`, `unprotectedCalls: 0`), displays `git diff`, and STOPS at **Human Approval Gate #2**.
   7. Approve in chat -> agent commits, pushes, and opens the real PR (`https://github.com/codedbyasim/flag-offline-shield-sample-app/pull/1`).

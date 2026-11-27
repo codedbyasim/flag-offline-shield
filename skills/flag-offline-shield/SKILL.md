@@ -59,7 +59,7 @@ Set `SKILL_DIR` to the directory containing this `SKILL.md`.
 The JSON output contains `summary` plus **only problem rows** (no duplicated arrays):
 - `drift`: flags that are `DRIFTED`, `MISSING_IN_SNAPSHOT`, or `STALE_IN_SNAPSHOT`
 - `unprotectedInits`: SDK inits (`flagsmith.init()`, `createFlagsmithInstance().init()`, `<FlagsmithProvider>`, `new Flagsmith()`) missing `defaultFlags` / `state` / `serverState` / `defaultFlagHandler` / `offlineHandler`
-- `unprotectedCalls`: Flagsmith-owned `hasFeature`, `getValue`, `isFeatureEnabled`, `getFeatureValue`, and `useFlags` calls missing an inline fallback (`??`, `||`, ternary) or explicit `{ fallback }` option.
+- `unprotectedCalls`: Flagsmith-owned `getValue`, `getFeatureValue`, and `useFlags` calls missing an inline fallback (`??`, `||`, ternary) or explicit `{ fallback }` option. `hasFeature()` / `isFeatureEnabled()` always return a `boolean` (`false` when absent) and are not flagged; pass `{ fallback: true }` when a feature should intentionally fail open.
 
 #### Scanner Limitations (What It Does NOT Detect)
 - Dynamic flag names computed at runtime (e.g., `flagsmith.getValue(keyVar)` — reported with `flagName: null`).
@@ -109,7 +109,7 @@ node "$SKILL_DIR/scripts/bake-snapshot.mjs" --out ./public/flags.json
 
 ### Step 6: Patch Unprotected SDK Inits & Call Sites
 1. Wire `defaultFlags` (or `serverState` on `<FlagsmithProvider>`) hydrated from the baked `public/flags.json` into every init reported in `unprotectedInits`.
-2. Add safe, neutral inline fallbacks (`?? false`, `?? ""`, `?? 0`, or Flagsmith's explicit `{ fallback: ... }` option) to every call reported in `unprotectedCalls`. Never hardcode promo copy or fake success states that hide the real SDK defaults.
+2. Add safe, neutral inline fallbacks (`?? ""`, `?? 0`, or Flagsmith's explicit `{ fallback: ... }` option) to every value-reading call reported in `unprotectedCalls`. Do **not** write no-op `hasFeature(...) ?? false` (`hasFeature()` already returns a boolean); pass `hasFeature("flag", { fallback: true })` only when a feature should fail open. Never hardcode promo copy or fake success states that hide real SDK defaults.
 
 ---
 
