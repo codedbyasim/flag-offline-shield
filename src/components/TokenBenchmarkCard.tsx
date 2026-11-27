@@ -1,27 +1,57 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Copy, Zap } from "lucide-react";
+import { AlertCircle, Check, Copy, Zap } from "lucide-react";
 import type { TokenBenchmarkData } from "@/lib/types";
 
 interface TokenBenchmarkCardProps {
-  benchmark: TokenBenchmarkData;
+  benchmark: TokenBenchmarkData | null;
 }
 
 export function TokenBenchmarkCard({ benchmark }: TokenBenchmarkCardProps) {
   const [copied, setCopied] = useState(false);
 
+  if (!benchmark) {
+    return (
+      <section
+        aria-labelledby="token-benchmark-heading"
+        className="flex flex-col justify-between rounded-xl border border-[#1F2937] bg-[#111827] p-5"
+      >
+        <div className="space-y-3">
+          <h2
+            id="token-benchmark-heading"
+            className="text-sm font-semibold text-white"
+          >
+            Payload &amp; Estimated Token Measurements
+          </h2>
+          <div className="flex items-start gap-2.5 rounded-lg border border-[#F59E0B]/40 bg-[#F59E0B]/10 p-3.5 text-xs text-amber-200">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#F59E0B]" />
+            <div>
+              No measured benchmark found at{" "}
+              <code className="font-mono">docs/token-benchmark.json</code>. Run{" "}
+              <code className="font-mono">npm run benchmark:tokens</code>{" "}
+              against live Flagsmith CLI to record real measurements.
+            </div>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  const { cliFlagList, skillDoc, scriptOutputs, fullDemoRunTotal } = benchmark;
+
   const filteredWidthPct =
-    benchmark.unfilteredTokens > 0
+    cliFlagList.unfilteredBytes > 0
       ? Math.max(
           4,
           Math.round(
-            (benchmark.filteredTokens / benchmark.unfilteredTokens) * 100
+            (cliFlagList.filteredBytes / cliFlagList.unfilteredBytes) * 100
           )
         )
       : 5;
 
   async function handleCopy() {
+    if (!benchmark) return;
     await navigator.clipboard.writeText(benchmark.cliCommand);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
@@ -40,43 +70,43 @@ export function TokenBenchmarkCard({ benchmark }: TokenBenchmarkCardProps) {
                 id="token-benchmark-heading"
                 className="text-sm font-semibold text-white"
               >
-                Token Efficiency Benchmark
+                Measured Payload &amp; Token Estimates
               </h2>
               <span className="rounded bg-[#6366F1]/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-indigo-300">
-                Track 04 Showcase
+                Track 04
               </span>
             </div>
             <p className="mt-0.5 text-xs text-slate-400">
-              {benchmark.status === "verified"
-                ? `Verified from docs/token-benchmark.json (${benchmark.flagCount} flags)`
-                : "Projected baseline — live benchmark locks in Phase 4"}
+              Measured from live CLI ({benchmark.flagCount} flags) ·{" "}
+              {new Date(benchmark.generatedAt).toLocaleString()}
             </p>
           </div>
 
           <div className="text-right">
             <div className="inline-flex items-center gap-1 text-2xl font-bold tracking-tight text-[#10B981]">
               <Zap className="h-5 w-5" />
-              {benchmark.savingsPercent.toFixed(1)}%
+              {cliFlagList.byteReductionPercent.toFixed(1)}%
             </div>
             <div className="text-[11px] font-medium text-slate-400">
-              Tokens Saved
+              CLI Byte Reduction
             </div>
           </div>
         </div>
 
-        {/* Horizontal Bar Comparison */}
+        {/* CLI Unfiltered vs Filtered Bar Comparison */}
         <div className="space-y-3 rounded-lg border border-[#1F2937] bg-[#0B0F19] p-4">
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-xs">
               <span className="text-slate-300">
-                Unfiltered JSON / MCP Payload
+                Unfiltered <code className="font-mono">flag list --json</code>
               </span>
               <span className="font-mono font-semibold text-red-300">
-                {benchmark.unfilteredTokens.toLocaleString()} tokens (
-                {(benchmark.unfilteredBytes / 1024).toFixed(1)} KB)
+                {cliFlagList.unfilteredBytes.toLocaleString()} B (~
+                {cliFlagList.unfilteredEstimatedTokens.toLocaleString()} est.
+                tokens)
               </span>
             </div>
-            <div className="h-3 w-full overflow-hidden rounded-full bg-slate-800">
+            <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
               <div className="h-full w-full rounded-full bg-gradient-to-r from-[#EF4444]/80 to-[#EF4444]" />
             </div>
           </div>
@@ -84,15 +114,15 @@ export function TokenBenchmarkCard({ benchmark }: TokenBenchmarkCardProps) {
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-xs">
               <span className="font-medium text-white">
-                Flag Offline Shield (
-                <code className="font-mono text-indigo-300">--json --jq</code>)
+                Filtered <code className="font-mono text-indigo-300">--json --jq</code>
               </span>
               <span className="font-mono font-semibold text-emerald-300">
-                {benchmark.filteredTokens.toLocaleString()} tokens (
-                {benchmark.filteredBytes} B)
+                {cliFlagList.filteredBytes.toLocaleString()} B (~
+                {cliFlagList.filteredEstimatedTokens.toLocaleString()} est.
+                tokens)
               </span>
             </div>
-            <div className="h-3 w-full overflow-hidden rounded-full bg-slate-800">
+            <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
               <div
                 className="h-full rounded-full bg-gradient-to-r from-[#10B981] to-emerald-400 transition-all duration-500"
                 style={{ width: `${filteredWidthPct}%` }}
@@ -100,6 +130,54 @@ export function TokenBenchmarkCard({ benchmark }: TokenBenchmarkCardProps) {
             </div>
           </div>
         </div>
+
+        {/* Full Demo Run Breakdown (SKILL.md + every script output) */}
+        <div className="overflow-x-auto rounded-lg border border-[#1F2937] bg-[#0B0F19]">
+          <table className="w-full text-left font-mono text-[11px]">
+            <thead className="border-b border-[#1F2937] text-[10px] uppercase tracking-wider text-slate-400">
+              <tr>
+                <th className="px-3 py-2">Component</th>
+                <th className="px-3 py-2 text-right">Bytes</th>
+                <th className="px-3 py-2 text-right">Est. Tokens (B/4)</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#1F2937] text-slate-300">
+              <tr>
+                <td className="px-3 py-1.5">{skillDoc.path}</td>
+                <td className="px-3 py-1.5 text-right">
+                  {skillDoc.bytes.toLocaleString()}
+                </td>
+                <td className="px-3 py-1.5 text-right">
+                  ~{skillDoc.estimatedTokens.toLocaleString()}
+                </td>
+              </tr>
+              {Object.entries(scriptOutputs).map(([name, metric]) => (
+                <tr key={name}>
+                  <td className="px-3 py-1.5">scripts/{name}</td>
+                  <td className="px-3 py-1.5 text-right">
+                    {metric.bytes.toLocaleString()}
+                  </td>
+                  <td className="px-3 py-1.5 text-right">
+                    ~{metric.estimatedTokens.toLocaleString()}
+                  </td>
+                </tr>
+              ))}
+              <tr className="bg-[#111827] font-semibold text-white">
+                <td className="px-3 py-2">Full Demo Run Total</td>
+                <td className="px-3 py-2 text-right">
+                  {fullDemoRunTotal.totalBytes.toLocaleString()}
+                </td>
+                <td className="px-3 py-2 text-right text-emerald-300">
+                  ~{fullDemoRunTotal.totalEstimatedTokens.toLocaleString()}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p className="text-[11px] text-slate-400">
+          Note: {benchmark.tokenEstimationMethod}.
+        </p>
       </div>
 
       {/* Copyable Exact CLI Command */}

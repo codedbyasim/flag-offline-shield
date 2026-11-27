@@ -14,7 +14,7 @@ import { TokenBenchmarkCard } from "./TokenBenchmarkCard";
 
 interface ControlRoomProps {
   initialSnapshot: OfflineSnapshot;
-  initialBenchmark: TokenBenchmarkData;
+  initialBenchmark: TokenBenchmarkData | null;
 }
 
 export function ControlRoom({
@@ -26,7 +26,7 @@ export function ControlRoom({
   const [auditReport, setAuditReport] = useState<AuditReport | null>(null);
   const [auditLoading, setAuditLoading] = useState(false);
   const [snapshot, setSnapshot] = useState<OfflineSnapshot>(initialSnapshot);
-  const [benchmark] = useState<TokenBenchmarkData>(initialBenchmark);
+  const [benchmark] = useState<TokenBenchmarkData | null>(initialBenchmark);
 
   const runAudit = useCallback(async (mode: "live" | "fixture") => {
     setAuditLoading(true);

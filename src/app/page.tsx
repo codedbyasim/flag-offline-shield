@@ -5,8 +5,6 @@ import type { OfflineSnapshot, TokenBenchmarkData } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
-const DEFAULT_CLI_CMD = `flagsmith flag list --json --jq '[.[] | {name: .feature, enabled, value}]'`;
-
 function loadInitialSnapshot(): OfflineSnapshot {
   const filePath = path.join(process.cwd(), "public", "flags.json");
   try {
@@ -16,30 +14,27 @@ function loadInitialSnapshot(): OfflineSnapshot {
   }
 }
 
-function loadInitialBenchmark(): TokenBenchmarkData {
+function loadInitialBenchmark(): TokenBenchmarkData | null {
   const filePath = path.join(process.cwd(), "docs", "token-benchmark.json");
-  if (fs.existsSync(filePath)) {
-    try {
-      const parsed = JSON.parse(
-        fs.readFileSync(filePath, "utf8")
-      ) as TokenBenchmarkData;
-      return { ...parsed, status: "verified" };
-    } catch {
-      // Fall through to pending preview
-    }
+  if (!fs.existsSync(filePath)) {
+    return null;
   }
-
-  return {
-    status: "pending",
-    generatedAt: null,
-    flagCount: 10,
-    unfilteredBytes: 14800,
-    filteredBytes: 740,
-    unfilteredTokens: 3700,
-    filteredTokens: 185,
-    savingsPercent: 95.0,
-    cliCommand: DEFAULT_CLI_CMD,
-  };
+  try {
+    const parsed = JSON.parse(
+      fs.readFileSync(filePath, "utf8")
+    ) as TokenBenchmarkData;
+    if (
+      parsed &&
+      parsed.status === "measured" &&
+      parsed.cliFlagList &&
+      parsed.fullDemoRunTotal
+    ) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export default function HomePage() {

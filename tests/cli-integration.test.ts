@@ -317,11 +317,19 @@ describe("Flagsmith CLI integration & exit-0 failure handling", () => {
     }
   );
 
-  it("benchmark-tokens.mjs measures real CLI payload and fails non-zero on exit-0 CLI errors", () => {
+  it("benchmark-tokens.mjs measures real CLI payload, SKILL.md, all script outputs, and fails non-zero on exit-0 CLI errors", () => {
     const outFile = path.join(tmpDir, "bench-out.json");
     const okRes = spawnSync(
       process.execPath,
-      [BENCHMARK_SCRIPT, "--out", outFile],
+      [
+        BENCHMARK_SCRIPT,
+        "--out",
+        outFile,
+        "--src",
+        srcFixtureDir,
+        "--snapshot",
+        snapshotFile,
+      ],
       {
         cwd: tmpDir,
         encoding: "utf8",
@@ -331,9 +339,27 @@ describe("Flagsmith CLI integration & exit-0 failure handling", () => {
 
     expect(okRes.status).toBe(0);
     const bench = JSON.parse(fs.readFileSync(outFile, "utf8"));
+    expect(bench.status).toBe("measured");
     expect(bench.measurementSource).toBe("live-flagsmith-cli");
+    expect(bench.tokenEstimationMethod).toMatch(/bytes\s*\/\s*4|utf8Bytes \/ 4/i);
     expect(bench.flagCount).toBe(3);
-    expect(bench.unfilteredBytes).toBeGreaterThan(bench.filteredBytes);
+    expect(bench.cliFlagList.unfilteredBytes).toBeGreaterThan(
+      bench.cliFlagList.filteredBytes
+    );
+    expect(bench.skillDoc.bytes).toBeGreaterThan(0);
+    expect(Object.keys(bench.scriptOutputs)).toEqual([
+      "audit-flags.sh",
+      "check-drift.mjs",
+      "bake-snapshot.mjs",
+      "verify-outage.mjs",
+    ]);
+    expect(bench.fullDemoRunTotal.totalBytes).toBe(
+      bench.skillDoc.bytes +
+        bench.scriptOutputs["audit-flags.sh"].bytes +
+        bench.scriptOutputs["check-drift.mjs"].bytes +
+        bench.scriptOutputs["bake-snapshot.mjs"].bytes +
+        bench.scriptOutputs["verify-outage.mjs"].bytes
+    );
     expect(bench.cliCommand).toContain(EXPECTED_JQ);
 
     for (const failMode of [
@@ -344,7 +370,15 @@ describe("Flagsmith CLI integration & exit-0 failure handling", () => {
     ]) {
       const failRes = spawnSync(
         process.execPath,
-        [BENCHMARK_SCRIPT, "--out", path.join(tmpDir, `bench-${failMode}.json`)],
+        [
+          BENCHMARK_SCRIPT,
+          "--out",
+          path.join(tmpDir, `bench-${failMode}.json`),
+          "--src",
+          srcFixtureDir,
+          "--snapshot",
+          snapshotFile,
+        ],
         {
           cwd: tmpDir,
           encoding: "utf8",

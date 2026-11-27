@@ -66,14 +66,34 @@ export interface OfflineSnapshot {
   flags: Record<string, OfflineFlagEntry>;
 }
 
+export interface ByteTokenMetric {
+  bytes: number;
+  estimatedTokens: number;
+}
+
 export interface TokenBenchmarkData {
-  status: "verified" | "pending";
-  generatedAt: string | null;
+  status: "measured";
+  generatedAt: string;
+  measurementSource: string;
+  tokenEstimationMethod: string;
   flagCount: number;
-  unfilteredBytes: number;
-  filteredBytes: number;
-  unfilteredTokens: number;
-  filteredTokens: number;
-  savingsPercent: number;
   cliCommand: string;
+  cliFlagList: {
+    unfilteredBytes: number;
+    unfilteredEstimatedTokens: number;
+    filteredBytes: number;
+    filteredEstimatedTokens: number;
+    byteReductionPercent: number;
+  };
+  skillDoc: {
+    path: string;
+    bytes: number;
+    estimatedTokens: number;
+  };
+  scriptOutputs: Record<string, ByteTokenMetric>;
+  fullDemoRunTotal: {
+    includedComponents: string[];
+    totalBytes: number;
+    totalEstimatedTokens: number;
+  };
 }

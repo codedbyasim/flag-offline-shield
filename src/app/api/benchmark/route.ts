@@ -5,8 +5,6 @@ import type { TokenBenchmarkData } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
-const CLI_CMD = `flagsmith flag list --json --jq '[.[] | {name: .feature, enabled, value}]'`;
-
 export async function GET() {
   const benchmarkPath = path.join(
     process.cwd(),
@@ -14,33 +12,47 @@ export async function GET() {
     "token-benchmark.json"
   );
 
-  if (fs.existsSync(benchmarkPath)) {
-    try {
-      const parsed = JSON.parse(
-        fs.readFileSync(benchmarkPath, "utf8")
-      ) as TokenBenchmarkData;
-      return NextResponse.json(
-        { ...parsed, status: "verified" as const },
-        { headers: { "Cache-Control": "no-store" } }
-      );
-    } catch {
-      // Fall through to pending preview
-    }
+  if (!fs.existsSync(benchmarkPath)) {
+    return NextResponse.json(
+      {
+        error:
+          "No measured benchmark found at docs/token-benchmark.json. Run `npm run benchmark:tokens` against live Flagsmith CLI.",
+      },
+      { status: 404, headers: { "Cache-Control": "no-store" } }
+    );
   }
 
-  const pending: TokenBenchmarkData = {
-    status: "pending",
-    generatedAt: null,
-    flagCount: 10,
-    unfilteredBytes: 14800,
-    filteredBytes: 740,
-    unfilteredTokens: 3700,
-    filteredTokens: 185,
-    savingsPercent: 95.0,
-    cliCommand: CLI_CMD,
-  };
+  try {
+    const parsed = JSON.parse(
+      fs.readFileSync(benchmarkPath, "utf8")
+    ) as TokenBenchmarkData;
 
-  return NextResponse.json(pending, {
-    headers: { "Cache-Control": "no-store" },
-  });
+    if (
+      !parsed ||
+      parsed.status !== "measured" ||
+      !parsed.cliFlagList ||
+      !parsed.fullDemoRunTotal
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "docs/token-benchmark.json is missing required measured fields. Re-run `npm run benchmark:tokens`.",
+        },
+        { status: 500, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    return NextResponse.json(parsed, {
+      headers: { "Cache-Control": "no-store" },
+    });
+  } catch (err) {
+    return NextResponse.json(
+      {
+        error: `Failed to parse docs/token-benchmark.json: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      },
+      { status: 500, headers: { "Cache-Control": "no-store" } }
+    );
+  }
 }

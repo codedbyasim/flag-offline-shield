@@ -56,9 +56,10 @@ function hasGhCli() {
 }
 
 function buildPrBody(audit, benchmark) {
-  const tokenLine = benchmark
-    ? `- **Token Efficiency (Track 04):** ${benchmark.unfilteredTokens.toLocaleString()} -> ${benchmark.filteredTokens.toLocaleString()} tokens (**${benchmark.savingsPercent}% saved** via \`--json --jq\`)`
-    : "- **Token Efficiency (Track 04):** Low-token `--json --jq` filtering active";
+  const tokenLine =
+    benchmark?.cliFlagList && benchmark?.fullDemoRunTotal
+      ? `- **Measured CLI Payload:** ${benchmark.cliFlagList.unfilteredBytes} B -> ${benchmark.cliFlagList.filteredBytes} B (${benchmark.cliFlagList.byteReductionPercent}% byte reduction; full demo run: ${benchmark.fullDemoRunTotal.totalBytes} B / ~${benchmark.fullDemoRunTotal.totalEstimatedTokens} est. tokens via bytes/4)`
+      : "- **CLI Query:** `flagsmith flag list --json --jq '[.[] | {name: .feature, enabled, value}]'`";
 
   return [
     "## Flag Offline Shield — Offline Defaults Sync & Fallback Hardening",

@@ -1,29 +1,51 @@
 #!/usr/bin/env node
 /**
  * benchmark-tokens.mjs
- * Automated Track 04 Token Efficiency Benchmark for Flag Offline Shield.
+ * Honest Token & Payload Benchmark for Flag Offline Shield.
  *
- * Compares:
- *   1. Baseline: Unfiltered `flagsmith flag list --json` payload (bytes & estimated LLM tokens)
- *   2. Optimized: `flagsmith flag list --json --jq '[.[] | {name: .feature, enabled, value}]'`
+ * Measures ONLY real CLI and bundled skill script outputs (no synthetic samples,
+ * no placeholder numbers). Exits non-zero if there are 0 flags or any CLI/script
+ * output is empty or invalid.
  *
- * Writes output to `docs/token-benchmark.json` (or `--out <path>`).
- * Fails loudly (non-zero exit) on CLI errors, empty stdout, non-JSON, non-array, or 0 flags.
+ * Reports:
+ *   - Unfiltered `flagsmith flag list --json` vs filtered `--json --jq` bytes & bytes/4 estimate
+ *   - `skills/flag-offline-shield/SKILL.md` bytes & bytes/4 estimate
+ *   - Output size of every bundled skill script (audit-flags.sh, check-drift.mjs,
+ *     bake-snapshot.mjs, verify-outage.mjs)
+ *   - Total bytes & bytes/4 estimated tokens for one full demo run
  */
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, "..");
+const SKILL_DIR = path.join(REPO_ROOT, "skills", "flag-offline-shield");
+const SKILL_MD_PATH = path.join(SKILL_DIR, "SKILL.md");
 
 const JQ_EXPR = "[.[] | {name: .feature, enabled, value}]";
 const CLI_COMMAND = `flagsmith flag list --json --jq '${JQ_EXPR}'`;
+const TOKEN_ESTIMATION_METHOD =
+  "ceil(utf8Bytes / 4) — byte-length heuristic estimate, not an exact model tokenizer count";
 
 const argv = process.argv.slice(2);
-const outFlagIdx = argv.indexOf("--out");
-const outPath =
-  outFlagIdx !== -1 && argv[outFlagIdx + 1]
-    ? path.resolve(process.cwd(), argv[outFlagIdx + 1])
-    : path.resolve(process.cwd(), "docs", "token-benchmark.json");
+const getArg = (flag, fallback) => {
+  const idx = argv.indexOf(flag);
+  return idx !== -1 && argv[idx + 1] ? argv[idx + 1] : fallback;
+};
+
+const outPath = path.resolve(
+  process.cwd(),
+  getArg("--out", path.join("docs", "token-benchmark.json"))
+);
+const srcDir = path.resolve(process.cwd(), getArg("--src", "./src"));
+const snapshotPath = path.resolve(
+  process.cwd(),
+  getArg("--snapshot", "./public/flags.json")
+);
 
 function buildEnv() {
   const env = { ...process.env };
@@ -45,9 +67,10 @@ function buildEnv() {
   return env;
 }
 
-function estimateTokens(text) {
-  // Heuristic approximation (~4 UTF-8 bytes per token for JSON)
-  return Math.max(1, Math.ceil(Buffer.byteLength(text, "utf8") / 4));
+function measureText(text) {
+  const bytes = Buffer.byteLength(text, "utf8");
+  const estimatedTokens = bytes === 0 ? 0 : Math.ceil(bytes / 4);
+  return { bytes, estimatedTokens };
 }
 
 function quoteWinArg(arg) {
@@ -101,22 +124,99 @@ function runFlagsmithCli(cliArgs, env) {
     parsed = JSON.parse(stdout);
   } catch (err) {
     throw new Error(
-      `flagsmith ${cliArgs.join(" ")} returned non-JSON output: ${stdout.slice(0, 300)}${
-        stderr ? ` | stderr: ${stderr}` : ""
-      } (${err.message})`
+      `flagsmith ${cliArgs.join(" ")} returned non-JSON output: ${stdout.slice(
+        0,
+        300
+      )}${stderr ? ` | stderr: ${stderr}` : ""} (${err.message})`
     );
   }
 
   if (!Array.isArray(parsed)) {
     throw new Error(
-      `flagsmith ${cliArgs.join(" ")} returned non-array JSON (${typeof parsed}): ${stdout.slice(
-        0,
-        300
-      )}`
+      `flagsmith ${cliArgs.join(
+        " "
+      )} returned non-array JSON (${typeof parsed}): ${stdout.slice(0, 300)}`
     );
   }
 
   return { raw: stdout, parsed };
+}
+
+function runNodeScript(scriptPath, scriptArgs, env, label) {
+  const res = spawnSync(process.execPath, [scriptPath, ...scriptArgs], {
+    cwd: process.cwd(),
+    env,
+    encoding: "utf8",
+    timeout: 20000,
+  });
+  if (res.error) {
+    throw new Error(`Failed to run ${label}: ${res.error.message}`);
+  }
+  const stdout = (res.stdout ?? "").trim();
+  const stderr = (res.stderr ?? "").trim();
+  if (res.status !== 0) {
+    throw new Error(
+      `${label} exited with code ${res.status}${
+        stderr || stdout ? `: ${stderr || stdout}` : ""
+      }`
+    );
+  }
+  if (!stdout) {
+    throw new Error(`${label} returned empty stdout.`);
+  }
+  JSON.parse(stdout);
+  return stdout;
+}
+
+function findBashExecutable() {
+  if (process.platform !== "win32") {
+    return "/bin/bash";
+  }
+  const candidates = [
+    "C:\\Program Files\\Git\\bin\\bash.exe",
+    "C:\\Program Files\\Git\\usr\\bin\\bash.exe",
+    "C:\\Program Files (x86)\\Git\\bin\\bash.exe",
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+function runAuditFlagsSh(env) {
+  const bashBin = findBashExecutable();
+  if (!bashBin) {
+    throw new Error(
+      "bash executable not found; cannot measure real audit-flags.sh output."
+    );
+  }
+  const scriptPath = path.join(SKILL_DIR, "scripts", "audit-flags.sh");
+  const res = spawnSync(bashBin, [scriptPath], {
+    cwd: process.cwd(),
+    env,
+    encoding: "utf8",
+    timeout: 20000,
+  });
+  if (res.error) {
+    throw new Error(`Failed to run audit-flags.sh: ${res.error.message}`);
+  }
+  const stdout = (res.stdout ?? "").trim();
+  const stderr = (res.stderr ?? "").trim();
+  if (res.status !== 0) {
+    throw new Error(
+      `audit-flags.sh exited with code ${res.status}${
+        stderr || stdout ? `: ${stderr || stdout}` : ""
+      }`
+    );
+  }
+  if (!stdout) {
+    throw new Error("audit-flags.sh returned empty stdout.");
+  }
+  const parsed = JSON.parse(stdout);
+  if (!Array.isArray(parsed) || parsed.length === 0) {
+    throw new Error("audit-flags.sh did not return a non-empty JSON array.");
+  }
+  return stdout;
 }
 
 function main() {
@@ -125,7 +225,11 @@ function main() {
     ? ["--api-url", env.FLAGSMITH_API_URL]
     : [];
 
-  const unfiltered = runFlagsmithCli(["flag", "list", ...apiUrlArgs, "--json"], env);
+  // 1. Measure real CLI unfiltered vs filtered `flag list`
+  const unfiltered = runFlagsmithCli(
+    ["flag", "list", ...apiUrlArgs, "--json"],
+    env
+  );
   if (unfiltered.parsed.length === 0) {
     throw new Error(
       "flagsmith flag list --json returned 0 flags; cannot benchmark an empty project."
@@ -152,25 +256,98 @@ function main() {
     }
   }
 
-  const unfilteredBytes = Buffer.byteLength(unfiltered.raw, "utf8");
-  const filteredBytes = Buffer.byteLength(filtered.raw, "utf8");
-  const unfilteredTokens = estimateTokens(unfiltered.raw);
-  const filteredTokens = estimateTokens(filtered.raw);
-  const savingsPercent = Number(
-    (((unfilteredBytes - filteredBytes) / unfilteredBytes) * 100).toFixed(1)
+  const unfilteredMetrics = measureText(unfiltered.raw);
+  const filteredMetrics = measureText(filtered.raw);
+  const byteReductionPercent = Number(
+    (
+      ((unfilteredMetrics.bytes - filteredMetrics.bytes) /
+        unfilteredMetrics.bytes) *
+      100
+    ).toFixed(1)
   );
 
+  // 2. Measure real SKILL.md size
+  const skillMdContent = fs.readFileSync(SKILL_MD_PATH, "utf8");
+  const skillDocMetrics = measureText(skillMdContent);
+
+  // 3. Measure every bundled skill script's real output
+  const auditShOut = runAuditFlagsSh(env);
+  const checkDriftOut = runNodeScript(
+    path.join(SKILL_DIR, "scripts", "check-drift.mjs"),
+    ["--src", srcDir, "--snapshot", snapshotPath],
+    env,
+    "check-drift.mjs"
+  );
+
+  const tmpBakeDir = fs.mkdtempSync(path.join(os.tmpdir(), "fos-bench-bake-"));
+  const tmpBakeSnapshot = path.join(tmpBakeDir, "flags.json");
+  let bakeSnapshotOut;
+  try {
+    bakeSnapshotOut = runNodeScript(
+      path.join(SKILL_DIR, "scripts", "bake-snapshot.mjs"),
+      ["--out", tmpBakeSnapshot],
+      env,
+      "bake-snapshot.mjs"
+    );
+  } finally {
+    fs.rmSync(tmpBakeDir, { recursive: true, force: true });
+  }
+
+  const verifyOutageOut = runNodeScript(
+    path.join(SKILL_DIR, "scripts", "verify-outage.mjs"),
+    ["--snapshot", snapshotPath],
+    env,
+    "verify-outage.mjs"
+  );
+
+  const scriptOutputs = {
+    "audit-flags.sh": measureText(auditShOut),
+    "check-drift.mjs": measureText(checkDriftOut),
+    "bake-snapshot.mjs": measureText(bakeSnapshotOut),
+    "verify-outage.mjs": measureText(verifyOutageOut),
+  };
+
+  // 4. Total bytes & estimated tokens for one full demo run
+  // (SKILL.md loaded once + audit-flags.sh + check-drift.mjs + bake-snapshot.mjs + verify-outage.mjs)
+  const totalBytes =
+    skillDocMetrics.bytes +
+    scriptOutputs["audit-flags.sh"].bytes +
+    scriptOutputs["check-drift.mjs"].bytes +
+    scriptOutputs["bake-snapshot.mjs"].bytes +
+    scriptOutputs["verify-outage.mjs"].bytes;
+  const totalEstimatedTokens = Math.ceil(totalBytes / 4);
+
   const report = {
-    status: "verified",
+    status: "measured",
     generatedAt: new Date().toISOString(),
     measurementSource: "live-flagsmith-cli",
+    tokenEstimationMethod: TOKEN_ESTIMATION_METHOD,
     flagCount: unfiltered.parsed.length,
-    unfilteredBytes,
-    filteredBytes,
-    unfilteredTokens,
-    filteredTokens,
-    savingsPercent,
     cliCommand: CLI_COMMAND,
+    cliFlagList: {
+      unfilteredBytes: unfilteredMetrics.bytes,
+      unfilteredEstimatedTokens: unfilteredMetrics.estimatedTokens,
+      filteredBytes: filteredMetrics.bytes,
+      filteredEstimatedTokens: filteredMetrics.estimatedTokens,
+      byteReductionPercent,
+    },
+    skillDoc: {
+      path: "skills/flag-offline-shield/SKILL.md",
+      bytes: skillDocMetrics.bytes,
+      estimatedTokens: skillDocMetrics.estimatedTokens,
+    },
+    scriptOutputs,
+    fullDemoRunTotal: {
+      includedComponents: [
+        "skills/flag-offline-shield/SKILL.md",
+        "scripts/audit-flags.sh",
+        "scripts/check-drift.mjs",
+        "scripts/bake-snapshot.mjs",
+        "scripts/verify-outage.mjs",
+      ],
+      totalBytes,
+      totalEstimatedTokens,
+    },
   };
 
   fs.mkdirSync(path.dirname(outPath), { recursive: true });

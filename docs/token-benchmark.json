@@ -1,12 +1,49 @@
 {
-  "status": "verified",
-  "generatedAt": "2026-11-27T20:33:26.135Z",
+  "status": "measured",
+  "generatedAt": "2026-11-27T21:26:51.561Z",
   "measurementSource": "live-flagsmith-cli",
+  "tokenEstimationMethod": "ceil(utf8Bytes / 4) — byte-length heuristic estimate, not an exact model tokenizer count",
   "flagCount": 3,
-  "unfilteredBytes": 828,
-  "filteredBytes": 184,
-  "unfilteredTokens": 207,
-  "filteredTokens": 46,
-  "savingsPercent": 77.8,
-  "cliCommand": "flagsmith flag list --json --jq '[.[] | {name: .feature, enabled, value}]'"
+  "cliCommand": "flagsmith flag list --json --jq '[.[] | {name: .feature, enabled, value}]'",
+  "cliFlagList": {
+    "unfilteredBytes": 828,
+    "unfilteredEstimatedTokens": 207,
+    "filteredBytes": 184,
+    "filteredEstimatedTokens": 46,
+    "byteReductionPercent": 77.8
+  },
+  "skillDoc": {
+    "path": "skills/flag-offline-shield/SKILL.md",
+    "bytes": 12673,
+    "estimatedTokens": 3169
+  },
+  "scriptOutputs": {
+    "audit-flags.sh": {
+      "bytes": 184,
+      "estimatedTokens": 46
+    },
+    "check-drift.mjs": {
+      "bytes": 1488,
+      "estimatedTokens": 372
+    },
+    "bake-snapshot.mjs": {
+      "bytes": 265,
+      "estimatedTokens": 67
+    },
+    "verify-outage.mjs": {
+      "bytes": 566,
+      "estimatedTokens": 142
+    }
+  },
+  "fullDemoRunTotal": {
+    "includedComponents": [
+      "skills/flag-offline-shield/SKILL.md",
+      "scripts/audit-flags.sh",
+      "scripts/check-drift.mjs",
+      "scripts/bake-snapshot.mjs",
+      "scripts/verify-outage.mjs"
+    ],
+    "totalBytes": 15176,
+    "totalEstimatedTokens": 3794
+  }
 }
