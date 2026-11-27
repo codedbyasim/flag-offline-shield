@@ -91,8 +91,8 @@ function runOutageCheck() {
 
 function buildPrBody(audit, outageResult, benchmark) {
   const tokenLine =
-    benchmark?.cliFlagList && benchmark?.fullDemoRunTotal
-      ? `- **Measured CLI Payload:** ${benchmark.cliFlagList.unfilteredBytes} B -> ${benchmark.cliFlagList.filteredBytes} B (${benchmark.cliFlagList.byteReductionPercent}% byte reduction)`
+    benchmark?.cliFlagList && benchmark?.skillPromptAndScriptOutputsTotal
+      ? `- **Measured CLI Payload:** ${benchmark.cliFlagList.unfilteredBytes} B -> ${benchmark.cliFlagList.filteredBytes} B (${benchmark.cliFlagList.byteReductionPercent}% byte reduction; SKILL.md + 4 script outputs: ${benchmark.skillPromptAndScriptOutputsTotal.totalBytes} B / ~${benchmark.skillPromptAndScriptOutputsTotal.totalEstimatedTokens} est. tokens via bytes/4)`
       : "- **CLI Query:** `flagsmith flag list --json --jq '[.[] | {name: .feature, enabled, value}]'`";
 
   const outage = outageResult.report;
@@ -110,7 +110,7 @@ function buildPrBody(audit, outageResult, benchmark) {
 
   return (
     [
-      "## Flag Offline Shield — Offline Defaults Sync & Fallback Hardening",
+      "## Flag Offline Shield — Offline Defaults Snapshot Sync",
       "",
       "### Audit Impact Summary (`check-drift.mjs`)",
       `- **Live Flags Scanned:** ${audit.summary.liveFlags}`,
@@ -130,8 +130,7 @@ function main() {
   const audit = runAudit();
   const outageResult = runOutageCheck();
   const benchmark = loadBenchmark();
-  const prTitle =
-    "chore(flags): sync offline defaults & harden Flagsmith fallbacks";
+  const prTitle = "chore(flags): sync Flagsmith offline defaults snapshot";
   const prBody = buildPrBody(audit, outageResult, benchmark);
   const ghBin = resolveGhBinary();
 

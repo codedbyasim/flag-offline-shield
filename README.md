@@ -3,27 +3,26 @@
 > **Toggle Wars: Flagsmith Experimentation Hackathon**  
 > **Primary — Track 04:** Flagsmith Agent Skills · **Secondary — Track 02:** AI Agents & Feature Flags
 
-**Flag Offline Shield** is a portable Flagsmith Agent Skill (`skills/flag-offline-shield/`) paired with a Next.js 15 Control Room demo app. It audits JS/TS codebases with the TypeScript compiler API for unprotected Flagsmith SDK usage, checks snapshot drift against live Flagsmith flags using low-token `--json --jq` CLI queries, enforces two human approval gates, bakes validated offline defaults (`public/flags.json`), verifies real outage failover using `flagsmith/isomorphic`, and opens a GitHub PR.
+**Flag Offline Shield** pairs a portable Flagsmith Agent Skill ([skills/flag-offline-shield/](skills/flag-offline-shield/SKILL.md)) with a Next.js 15 Control Room demo app. It audits JS/TS codebases using the TypeScript compiler API for unprotected Flagsmith SDK usage, checks snapshot drift against live Flagsmith flags with `--json --jq`, enforces two human approval gates, bakes validated offline defaults (`public/flags.json`), checks SDK outage failover using `flagsmith/isomorphic`, and opens a GitHub PR via `gh`.
 
 ---
 
 ## The Problem
 
-Feature flags make rollouts safer, but teams frequently miss three failure modes:
-1. **Unprotected SDK initialization and reads:** Calling `flagsmith.init()` or `createFlagsmithInstance().init()` without `defaultFlags` / `state` (or `<FlagsmithProvider>` without `serverState` / `options.defaultFlags`) leaves flags empty if the Flagsmith API or client network drops.
-2. **Offline snapshot drift & unsafe baking:** Local `public/flags.json` snapshots go stale, and naive `flagsmith eval --js > public/flags.json` redirects can truncate snapshots when `@flagsmith/cli` v2.0.0's npm wrapper exits `0` on failure.
-3. **Unnecessary context bloat in coding agents:** Dumping raw Flagsmith JSON responses or duplicating full flag arrays into agent context wastes context tokens on metadata the agent does not need.
+1. **Unprotected Flagsmith SDK initialization and value reads:** Calling `flagsmith.init()` or `createFlagsmithInstance().init()` without `defaultFlags`/`state` (or `<FlagsmithProvider>` without `serverState`/`options.defaultFlags`), or calling `getValue()` without a fallback, leaves flag values `null` when the Flagsmith API or network drops.
+2. **Offline snapshot drift & unsafe CLI redirects:** Local `public/flags.json` snapshots go stale, and directly redirecting `flagsmith eval --js > public/flags.json` truncates snapshots when `@flagsmith/cli` v2.0.0's npm wrapper exits `0` on failure.
+3. **Unfiltered CLI output in coding agents:** Dumping raw `flagsmith flag list --json` output sends extra metadata fields into agent context instead of projecting only `{name, enabled, value}`.
 
 ---
 
-## 3-Minute Setup
+## Local Setup
 
-### 1. Prerequisites
+### Prerequisites
 - **Node.js 18+** (tested on Node `v22.14.0`)
 - **Flagsmith CLI v2+:** `npm install -g @flagsmith/cli`
-- **GitHub CLI (`gh`):** optional, needed only for PR creation (`gh auth login`)
+- **GitHub CLI (`gh`):** required only for PR creation (`gh auth login`)
 
-### 2. Configure & Run Locally
+### Install & Configure
 ```bash
 git clone https://github.com/codedbyasim/flag-offline-shield.git
 cd flag-offline-shield
@@ -31,35 +30,35 @@ npm install
 cp .env.example .env.local
 ```
 
-Edit `.env.local` with your Flagsmith keys:
+Configure `.env.local`:
 - `NEXT_PUBLIC_FLAGSMITH_ENVIRONMENT_KEY` — client-side environment key
 - `FLAGSMITH_API_KEY` — management API key (or run `flagsmith login`)
-- Optional URL overrides (note the exact suffix rules):
+- Optional URL overrides:
   - `FLAGSMITH_API_URL` — Management API base URL **without** `/api/v1/` (default: `https://api.flagsmith.com`)
   - `FLAGSMITH_SDK_API_URL` — SDK API base URL **without** `/api/v1/` for `flagsmith eval` (default: `https://edge.api.flagsmith.com`)
   - `NEXT_PUBLIC_FLAGSMITH_API_URL` — JS SDK `api` endpoint **with** `/api/v1/` (default: `https://edge.api.flagsmith.com/api/v1/`)
-- Optional local UI write opt-in: `ALLOW_LOCAL_SNAPSHOT_SYNC=true` (required to enable `POST /api/sync-snapshot` in local dev; always disabled in production)
+- Optional local UI write opt-in: `ALLOW_LOCAL_SNAPSHOT_SYNC=true` (required to enable `POST /api/sync-snapshot` in local development; always disabled in production)
 
-Bind your Flagsmith project (if using your own project instead of the repo's `flagsmith.json`):
-```bash
-flagsmith init
-```
+If targeting your own Flagsmith project, run `flagsmith init` to update `flagsmith.json`.
 
-Run the audit, tests, benchmark, and Control Room UI:
+### Run Checks & Control Room UI
 ```bash
 # Compact TypeScript AST & live Flagsmith drift audit
 npm run audit:flags
 
-# Full Vitest suite (live mock SDK positive control, real dead-endpoint outage, AST scanner, CLI exit-0 guards, sync API safety)
+# Full Vitest suite (29 tests across 5 test files)
 npm test
 
-# Standalone portable outage verification script (no Vitest required)
-node skills/flag-offline-shield/scripts/verify-outage.mjs --snapshot ./public/flags.json
+# Standalone outage check against a patched source directory (exits 0)
+node skills/flag-offline-shield/scripts/verify-outage.mjs --src ./fixtures/patched-app/src --snapshot ./public/flags.json
 
-# Re-measure real CLI + skill script payload bytes into docs/token-benchmark.json
+# Standalone outage check against this repo's ./src (intentionally exits 1 because src/lib/flagsmith-clients.ts includes an unprotected demo client)
+node skills/flag-offline-shield/scripts/verify-outage.mjs --src ./src --snapshot ./public/flags.json
+
+# Re-measure real CLI + skill doc + script output bytes into docs/token-benchmark.json
 npm run benchmark:tokens
 
-# Start the interactive Control Room UI on http://localhost:3000
+# Start the Control Room UI on http://localhost:3000
 npm run dev
 ```
 
@@ -67,56 +66,52 @@ npm run dev
 
 ## How Flagsmith Is Used
 
-| Surface | Flagsmith Feature Used | Purpose |
+| Surface | Flagsmith Feature Used | What It Does |
 | :--- | :--- | :--- |
-| **CLI Audit** (`scripts/audit-flags.sh`, `scripts/check-drift.mjs`) | `flagsmith flag list --json --jq '[.[] \| {name: .feature, enabled, value}]'` | Fetches only `{name, enabled, value}` with strict non-empty JSON array validation to catch `@flagsmith/cli` v2.0.0 exit-0 errors. |
-| **Snapshot Baking** (`scripts/bake-snapshot.mjs`, `/api/sync-snapshot`) | `flagsmith eval --js` (with `--sdk-api-url` when `FLAGSMITH_SDK_API_URL` is set) | Evaluates environment flags into `{ api, flags }`, validates output, and writes atomically so failures never corrupt `public/flags.json`. |
-| **SDK Runtime & Outage Verification** (`src/lib/flagsmith-clients.ts`, `scripts/verify-outage.mjs`) | `flagsmith/isomorphic` (`createFlagsmithInstance`, `defaultFlags`, `FlagSource`) | Uses real `fetch` in both Node and browsers; verifies `SERVER` positive control against a local mock HTTP server and `DEFAULT_FLAGS` failover against `http://127.0.0.1:1/api/v1/`. |
-| **Portable Agent Skill** (`skills/flag-offline-shield/`) | `SKILL.md` + 4 bundled scripts (`audit-flags.sh`, `check-drift.mjs`, `bake-snapshot.mjs`, `verify-outage.mjs`) + `LICENSE` | Can be copied into any JS/TS repo's skills directory; requires Node 18+, `@flagsmith/cli`, `typescript`, `flagsmith` v9+, `git`, and `gh`. |
-| **CI Workflow** (`.github/workflows/flag-offline-shield.yml`) | `Flagsmith/setup-cli@v1` | Runs typecheck, lint, Vitest, `verify-outage.mjs`, and `check-drift.mjs` on push/PR/schedule, plus human-gated `workflow_dispatch` PR creation. |
-
-### Real End-to-End Skill Proof on a Second Repository
-The portable `skills/flag-offline-shield/` folder was copied into a separate standalone TypeScript repository with real stale flags and unprotected Flagsmith calls and run end-to-end against live Flagsmith project `56861` (`Development`):
-- **Second Sample App:** https://github.com/codedbyasim/flag-offline-shield-sample-app
-- **Resulting Pull Request:** https://github.com/codedbyasim/flag-offline-shield-sample-app/pull/1
-- **Verbatim Transcript:** [docs/E2E_SKILL_RUN_TRANSCRIPT.md](docs/E2E_SKILL_RUN_TRANSCRIPT.md)
+| **CLI Audit** (`scripts/audit-flags.sh`, `scripts/check-drift.mjs`) | `flagsmith flag list --json --jq '[.[] \| {name: .feature, enabled, value}]'` | Projects `{name, enabled, value}` only; fails non-zero on empty, non-JSON, or non-array stdout (guarding against `@flagsmith/cli` v2.0.0 exit-0 failures). |
+| **Snapshot Baking** (`scripts/bake-snapshot.mjs`, `/api/sync-snapshot`) | `flagsmith eval --js` (with `--sdk-api-url` when `FLAGSMITH_SDK_API_URL` is set) | Validates `{ api, flags }` JSON and writes atomically so failed CLI calls never overwrite `public/flags.json`. |
+| **SDK Runtime & Outage Check** (`src/lib/flagsmith-clients.ts`, `scripts/verify-outage.mjs`) | `flagsmith/isomorphic` (`createFlagsmithInstance`, `defaultFlags`, `FlagSource`) | Uses `fetch` in Node and browsers; verifies local mock HTTP `SERVER` positive control and `DEFAULT_FLAGS` failover against `http://127.0.0.1:1/api/v1/`, plus fails if `--src` has unprotected SDK inits. `hasFeature()` always returns a `boolean` (`false` when absent; `{ fallback: true }` opts into fail-open). |
+| **Portable Agent Skill** ([skills/flag-offline-shield/](skills/flag-offline-shield/SKILL.md)) | `SKILL.md` (5,524 B) + `references/` + 4 scripts + `LICENSE` | Tested in an isolated temp repo ([tests/skill-portability.test.ts](tests/skill-portability.test.ts)); companion sample app repo: https://github.com/codedbyasim/flag-offline-shield-sample-app. |
+| **CI Workflow** ([.github/workflows/flag-offline-shield.yml](.github/workflows/flag-offline-shield.yml)) | `Flagsmith/setup-cli@v1` | Runs typecheck, lint, `npm test`, `verify-outage.mjs`, and `check-drift.mjs`. |
 
 ---
 
 ## Real Measured Payload & Estimated Token Numbers
 
-Measured directly against the live 3-flag Flagsmith project by `npm run benchmark:tokens` ([docs/token-benchmark.json](docs/token-benchmark.json)).  
-**Estimation note:** Token numbers below are `ceil(utf8Bytes / 4)` heuristic estimates, not exact model tokenizer counts.
+Measured by `npm run benchmark:tokens` against the live 3-flag Flagsmith project ([docs/token-benchmark.json](docs/token-benchmark.json)).  
+**Estimation note:** Token numbers use `ceil(utf8Bytes / 4)` as a byte-length estimate, not an exact model tokenizer count. Totals below measure **only** `SKILL.md`, `references/`, and the 4 script outputs — they do **not** include target-repo source reads, `git diff`, or interactive chat prose.
 
 | Component | Measured Bytes | Est. Tokens (`bytes/4` estimate) |
 | :--- | :---: | :---: |
 | Unfiltered `flagsmith flag list --json` (3 live flags) | `828` B | `~207` |
 | Filtered `flagsmith flag list --json --jq '[.[] \| {name: .feature, enabled, value}]'` | `184` B | `~46` (`77.8%` byte reduction) |
-| `skills/flag-offline-shield/SKILL.md` | `12,673` B | `~3,169` |
+| `skills/flag-offline-shield/SKILL.md` | `5,524` B | `~1,381` |
 | `scripts/audit-flags.sh` output | `184` B | `~46` |
-| `scripts/check-drift.mjs` output (compact schema, problem rows only) | `1,488` B | `~372` |
+| `scripts/check-drift.mjs` output (compact schema, problem rows only) | `1,003` B | `~251` |
 | `scripts/bake-snapshot.mjs` output | `265` B | `~67` |
-| `scripts/verify-outage.mjs` output | `566` B | `~142` |
-| **Full Demo Run Total** (`SKILL.md` + all 4 script outputs) | **`15,176` B** | **`~3,794`** |
+| `scripts/verify-outage.mjs` output | `1,104` B | `~276` |
+| **`SKILL.md` + 4 Script Outputs Total** | **`8,080` B** | **`~2,020`** |
+| `references/scanner-limitations.md` (on-demand) | `1,959` B | `~490` |
+| `references/troubleshooting-and-rollback.md` (on-demand) | `2,546` B | `~637` |
+| **`SKILL.md` + All References + 4 Script Outputs** | **`12,585` B** | **`~3,147`** |
 
 ---
 
 ## Limitations
 
-- **AST Scanner (`scripts/check-drift.mjs`) does not detect:**
-  - Dynamic flag names computed at runtime (`flagsmith.getValue(varName)` is reported with `flagName: null`).
-  - Flagsmith instances passed across files through untyped (`any`) parameters, DI containers, or multi-hop re-exports beyond direct exported instances/types.
-  - Fallbacks applied indirectly in an outer caller of a wrapper function.
-  - Init config objects imported from another file (only inline object literals and same-file `const` object literals are inspected).
-  - Non-JS/TS Flagsmith SDKs (Python, Go, Java, Ruby, etc.).
-  - Semantic correctness of chosen fallback values for domain logic.
-- **Portable skill external dependencies:** Copying `skills/flag-offline-shield/` into another repo requires `@flagsmith/cli` v2+, Node.js 18+, `typescript` (for AST parsing), `flagsmith` v9+ with `flagsmith/isomorphic` (for `verify-outage.mjs`), `git`, and `gh` (for PR creation).
-- **Server-side `flagsmith environment document`:** Contains server-side environment data (segments, rules, server-only features) and must **never** be committed to a public repository.
-- **Token estimation:** `ceil(utf8Bytes / 4)` is a byte-based approximation rather than an exact BPE/SentencePiece count.
-- **Local snapshot write route:** `POST /api/sync-snapshot` is disabled unless `ALLOW_LOCAL_SNAPSHOT_SYNC=true` in local development, rejects cross-origin and non-JSON requests, and fixture mode is strictly read-only.
+See [skills/flag-offline-shield/references/scanner-limitations.md](skills/flag-offline-shield/references/scanner-limitations.md) for the complete list:
+- **AST scanner (`scripts/check-drift.mjs`)** does not detect dynamic runtime flag keys (`flagName: null`), untyped (`any`) cross-file SDK instances, fallbacks applied in outer callers, cross-file init config objects, non-JS/TS SDKs, or semantic correctness of fallback values.
+- **Outage check (`scripts/verify-outage.mjs`)** inspects `--src` for unprotected SDK inits and tests `flagsmith/isomorphic` against a local mock server and dead endpoint, but does **not** execute the target app's own runtime functions or React render tree (pair with an app-level smoke test).
+- **External dependencies when copying `skills/flag-offline-shield/`:** requires `@flagsmith/cli` v2+, Node.js 18+, `typescript`, `flagsmith` v9+ (`flagsmith/isomorphic`), `git`, and `gh`.
+- **Server-side `flagsmith environment document`:** contains server-side rules/segments and must **never** be committed to a public repository.
+- **`POST /api/sync-snapshot`:** disabled unless `ALLOW_LOCAL_SNAPSHOT_SYNC=true` in non-production local dev; rejects cross-origin and non-JSON requests; fixture mode is read-only.
 
 ---
 
 ## AI Assistance Used
 
-This project was developed with assistance from an AI coding agent (Google Antigravity / Gemini) for initial scaffolding, rewriting the TypeScript AST scanner, hardening CLI exit-0 handling, refactoring the outage tests and Control Room UI, and drafting documentation. All CLI commands, Vitest runs, Next.js builds, live Flagsmith benchmarks, companion sample-app E2E runs, and GitHub PRs were executed and verified directly against real binaries and live Flagsmith endpoints.
+Developed with assistance from Google Antigravity / Gemini for scaffolding, AST scanner implementation, test suites, UI refactoring, and documentation. All CLI calls, Vitest runs, Next.js builds, benchmarks, and GitHub workflows were executed and verified directly against real binaries and live Flagsmith endpoints.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
