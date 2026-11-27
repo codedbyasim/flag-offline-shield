@@ -1,6 +1,6 @@
 {
   "status": "measured",
-  "generatedAt": "2026-11-27T21:55:55.160Z",
+  "generatedAt": "2026-11-27T22:00:43.488Z",
   "measurementSource": "live-flagsmith-cli",
   "tokenEstimationMethod": "ceil(utf8Bytes / 4) — byte-length heuristic estimate, not an exact model tokenizer count",
   "flagCount": 3,
@@ -14,8 +14,8 @@
   },
   "skillDoc": {
     "path": "skills/flag-offline-shield/SKILL.md",
-    "bytes": 5524,
-    "estimatedTokens": 1381
+    "bytes": 5683,
+    "estimatedTokens": 1421
   },
   "referenceDocs": {
     "references/scanner-limitations.md": {
@@ -58,11 +58,11 @@
       "target repository source file reads and git diff output (varies by target repo)",
       "interactive agent/user chat messages"
     ],
-    "totalBytes": 8080,
-    "totalEstimatedTokens": 2020
+    "totalBytes": 8239,
+    "totalEstimatedTokens": 2060
   },
   "withAllReferencesTotal": {
-    "totalBytes": 12585,
-    "totalEstimatedTokens": 3147
+    "totalBytes": 12744,
+    "totalEstimatedTokens": 3186
   }
 }

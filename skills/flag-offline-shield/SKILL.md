@@ -46,7 +46,7 @@ node "$SKILL_DIR/scripts/bake-snapshot.mjs" --out ./public/flags.json
 ```
 
 ### 6. Patch Code
-- Wire `defaultFlags` hydrated from `public/flags.json` (or `serverState` / `options.defaultFlags` on `<FlagsmithProvider>`) into every init in `unprotectedInits`.
+- Wire `defaultFlags` hydrated from `public/flags.json` (or `serverState` / `options.defaultFlags` on `<FlagsmithProvider>`) into every init in `unprotectedInits`, and catch `init()` rejections (`try { await client.init(...); } catch {}`) because `flagsmith/isomorphic` rejects on network failure even with `defaultFlags`.
 - Add neutral inline fallbacks (`?? ""`, `?? 0`, or `{ fallback: ... }`) to every value-reading call in `unprotectedCalls`. Never write no-op `hasFeature(...) ?? false` (use `{ fallback: true }` only to fail open). Never hardcode fake promo copy.
 
 ### 7. Verify Outage Resilience & Re-Audit

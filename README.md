@@ -71,7 +71,7 @@ npm run dev
 | **CLI Audit** (`scripts/audit-flags.sh`, `scripts/check-drift.mjs`) | `flagsmith flag list --json --jq '[.[] \| {name: .feature, enabled, value}]'` | Projects `{name, enabled, value}` only; fails non-zero on empty, non-JSON, or non-array stdout (guarding against `@flagsmith/cli` v2.0.0 exit-0 failures). |
 | **Snapshot Baking** (`scripts/bake-snapshot.mjs`, `/api/sync-snapshot`) | `flagsmith eval --js` (with `--sdk-api-url` when `FLAGSMITH_SDK_API_URL` is set) | Validates `{ api, flags }` JSON and writes atomically so failed CLI calls never overwrite `public/flags.json`. |
 | **SDK Runtime & Outage Check** (`src/lib/flagsmith-clients.ts`, `scripts/verify-outage.mjs`) | `flagsmith/isomorphic` (`createFlagsmithInstance`, `defaultFlags`, `FlagSource`) | Uses `fetch` in Node and browsers; verifies local mock HTTP `SERVER` positive control and `DEFAULT_FLAGS` failover against `http://127.0.0.1:1/api/v1/`, plus fails if `--src` has unprotected SDK inits. `hasFeature()` always returns a `boolean` (`false` when absent; `{ fallback: true }` opts into fail-open). |
-| **Portable Agent Skill** ([skills/flag-offline-shield/](skills/flag-offline-shield/SKILL.md)) | `SKILL.md` (5,524 B) + `references/` + 4 scripts + `LICENSE` | Tested in an isolated temp repo ([tests/skill-portability.test.ts](tests/skill-portability.test.ts)); companion sample app repo: https://github.com/codedbyasim/flag-offline-shield-sample-app. |
+| **Portable Agent Skill** ([skills/flag-offline-shield/](skills/flag-offline-shield/SKILL.md)) | `SKILL.md` (5,683 B) + `references/` + 4 scripts + `LICENSE` | Tested in an isolated temp repo ([tests/skill-portability.test.ts](tests/skill-portability.test.ts)); companion sample app repo: https://github.com/codedbyasim/flag-offline-shield-sample-app. |
 | **CI Workflow** ([.github/workflows/flag-offline-shield.yml](.github/workflows/flag-offline-shield.yml)) | `Flagsmith/setup-cli@v1` | Runs typecheck, lint, `npm test`, `verify-outage.mjs`, and `check-drift.mjs`. |
 
 ---
@@ -85,15 +85,15 @@ Measured by `npm run benchmark:tokens` against the live 3-flag Flagsmith project
 | :--- | :---: | :---: |
 | Unfiltered `flagsmith flag list --json` (3 live flags) | `828` B | `~207` |
 | Filtered `flagsmith flag list --json --jq '[.[] \| {name: .feature, enabled, value}]'` | `184` B | `~46` (`77.8%` byte reduction) |
-| `skills/flag-offline-shield/SKILL.md` | `5,524` B | `~1,381` |
+| `skills/flag-offline-shield/SKILL.md` | `5,683` B | `~1,421` |
 | `scripts/audit-flags.sh` output | `184` B | `~46` |
 | `scripts/check-drift.mjs` output (compact schema, problem rows only) | `1,003` B | `~251` |
 | `scripts/bake-snapshot.mjs` output | `265` B | `~67` |
 | `scripts/verify-outage.mjs` output | `1,104` B | `~276` |
-| **`SKILL.md` + 4 Script Outputs Total** | **`8,080` B** | **`~2,020`** |
+| **`SKILL.md` + 4 Script Outputs Total** | **`8,239` B** | **`~2,060`** |
 | `references/scanner-limitations.md` (on-demand) | `1,959` B | `~490` |
 | `references/troubleshooting-and-rollback.md` (on-demand) | `2,546` B | `~637` |
-| **`SKILL.md` + All References + 4 Script Outputs** | **`12,585` B** | **`~3,147`** |
+| **`SKILL.md` + All References + 4 Script Outputs** | **`12,744` B** | **`~3,186`** |
 
 ---
 
