@@ -1,4 +1,6 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { AuditReport } from "@/lib/types";
@@ -214,5 +216,45 @@ describe("TypeScript AST Drift & Fallback Scanner (check-drift.mjs)", () => {
           c.call === "getValue"
       )
     ).toBe(true);
+  });
+
+  it("exits non-zero when --src does not exist or scans 0 JS/TS files", () => {
+    const missingRes = spawnSync(
+      process.execPath,
+      [
+        CHECK_DRIFT,
+        "--src",
+        path.join(ROOT_DIR, "nonexistent-src-dir-xyz"),
+        "--snapshot",
+        FIXTURE_SNAPSHOT,
+        "--live-file",
+        FIXTURE_LIVE,
+      ],
+      { cwd: ROOT_DIR, encoding: "utf8" }
+    );
+    expect(missingRes.status).not.toBe(0);
+    expect(missingRes.stderr).toMatch(/does not exist/i);
+
+    const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), "fos-empty-src-"));
+    try {
+      fs.writeFileSync(path.join(emptyDir, "README.md"), "no code here\n", "utf8");
+      const emptyRes = spawnSync(
+        process.execPath,
+        [
+          CHECK_DRIFT,
+          "--src",
+          emptyDir,
+          "--snapshot",
+          FIXTURE_SNAPSHOT,
+          "--live-file",
+          FIXTURE_LIVE,
+        ],
+        { cwd: ROOT_DIR, encoding: "utf8" }
+      );
+      expect(emptyRes.status).not.toBe(0);
+      expect(emptyRes.stderr).toMatch(/scanned 0/i);
+    } finally {
+      fs.rmSync(emptyDir, { recursive: true, force: true });
+    }
   });
 });

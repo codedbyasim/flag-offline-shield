@@ -1303,6 +1303,18 @@ function computeDrift(liveFlags, snapshot) {
 }
 
 function runCli() {
+  const resolvedSrc = path.resolve(process.cwd(), srcDir);
+  if (!fs.existsSync(resolvedSrc)) {
+    console.error(`Error: --src path does not exist: ${srcDir}`);
+    process.exit(1);
+  }
+
+  const scan = scanCodebase(resolvedSrc);
+  if (scan.scannedFiles === 0) {
+    console.error(`Error: --src scanned 0 JS/TS source files: ${srcDir}`);
+    process.exit(1);
+  }
+
   let liveResult;
   try {
     liveResult = loadLiveFlags();
@@ -1312,7 +1324,6 @@ function runCli() {
   }
 
   const snapshot = loadSnapshot(snapshotPath);
-  const scan = scanCodebase(srcDir);
   const { inSync, drift } = computeDrift(liveResult.flags, snapshot);
 
   const report = {
