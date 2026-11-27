@@ -4,7 +4,6 @@
 **Target Tracks:**
 - **Primary — Track 04: Flagsmith Agent Skills** ($500 Cash + Merge into Official Flagsmith Skills Repo)
 - **Secondary — Track 02: AI Agents & Feature Flags** ($1,000 Cash)
-- **Optional Bonus — Track 03: Build on Open Source Flagsmith** (Self-hosted Docker support via `FLAGSMITH_API_URL`)
 
 ---
 

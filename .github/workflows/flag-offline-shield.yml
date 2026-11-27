@@ -66,6 +66,7 @@ jobs:
               --snapshot ./fixtures/sample-app/public/flags.json \
               --live-file ./fixtures/sample-app/live-flags.fixture.json > drift-report.json
           fi
+          node -e 'const r = JSON.parse(require("node:fs").readFileSync("drift-report.json","utf8")); if (!r || typeof r.liveCount !== "number") process.exit(1);'
           cat drift-report.json
 
       - name: Publish Step Summary
@@ -105,10 +106,25 @@ jobs:
       - name: Bake fresh offline defaults (flagsmith eval --js)
         env:
           FLAGSMITH_API_KEY: ${{ secrets.FLAGSMITH_API_KEY }}
-          FLAGSMITH_API_URL: ${{ vars.FLAGSMITH_API_URL }}
+          FLAGSMITH_SDK_API_URL: ${{ vars.FLAGSMITH_SDK_API_URL }}
         run: |
-          flagsmith eval --js > public/flags.json
-          FLAGSMITH_API_URL=http://127.0.0.1:1/api/v1/ npm test
+          EXTRA_ARGS=()
+          if [ -n "${FLAGSMITH_SDK_API_URL:-}" ]; then
+            EXTRA_ARGS+=(--sdk-api-url "$FLAGSMITH_SDK_API_URL")
+          fi
+          flagsmith eval --js "${EXTRA_ARGS[@]}" > public/flags.json.tmp
+          node -e '
+            const fs = require("node:fs");
+            const raw = fs.readFileSync("public/flags.json.tmp", "utf8").trim();
+            if (!raw) { console.error("Empty stdout from flagsmith eval --js"); process.exit(1); }
+            const parsed = JSON.parse(raw);
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !parsed.flags || typeof parsed.flags !== "object" || Array.isArray(parsed.flags)) {
+              console.error("Invalid snapshot JSON from flagsmith eval --js");
+              process.exit(1);
+            }
+          '
+          mv public/flags.json.tmp public/flags.json
+          npm test
 
       - name: Open Human-Approved Pull Request
         env:

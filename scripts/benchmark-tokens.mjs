@@ -5,18 +5,25 @@
  *
  * Compares:
  *   1. Baseline: Unfiltered `flagsmith flag list --json` payload (bytes & estimated LLM tokens)
- *   2. Optimized: `flagsmith flag list --json --jq '[.[] | {name: .feature.name, enabled: .enabled, value: .feature_state_value}]'`
+ *   2. Optimized: `flagsmith flag list --json --jq '[.[] | {name: .feature, enabled, value}]'`
  *
- * Writes verified output to `docs/token-benchmark.json`.
+ * Writes output to `docs/token-benchmark.json` (or `--out <path>`).
+ * Fails loudly (non-zero exit) on CLI errors, empty stdout, non-JSON, non-array, or 0 flags.
  */
 
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync, execSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 
-const JQ_EXPR =
-  "[.[] | {name: .feature.name, enabled: .enabled, value: .feature_state_value}]";
+const JQ_EXPR = "[.[] | {name: .feature, enabled, value}]";
 const CLI_COMMAND = `flagsmith flag list --json --jq '${JQ_EXPR}'`;
+
+const argv = process.argv.slice(2);
+const outFlagIdx = argv.indexOf("--out");
+const outPath =
+  outFlagIdx !== -1 && argv[outFlagIdx + 1]
+    ? path.resolve(process.cwd(), argv[outFlagIdx + 1])
+    : path.resolve(process.cwd(), "docs", "token-benchmark.json");
 
 function buildEnv() {
   const env = { ...process.env };
@@ -39,86 +46,77 @@ function buildEnv() {
 }
 
 function estimateTokens(text) {
-  // Standard GPT/Claude/Gemini BPE approximation (~4 bytes/chars per token for JSON)
+  // Heuristic approximation (~4 UTF-8 bytes per token for JSON)
   return Math.max(1, Math.ceil(Buffer.byteLength(text, "utf8") / 4));
 }
 
-function runFlagsmithCli(args, env) {
-  if (process.platform === "win32") {
-    const quoted = args
-      .map((a) => (a.includes(" ") || a.includes("|") ? `"${a}"` : a))
-      .join(" ");
-    return execSync(`flagsmith ${quoted}`, {
-      encoding: "utf8",
-      env,
-      stdio: ["ignore", "pipe", "pipe"],
-    }).trim();
+function quoteWinArg(arg) {
+  if (/[\s|&<>^"%!]/.test(arg)) {
+    return `"${arg.replace(/"/g, '\\"')}"`;
   }
-  return execFileSync("flagsmith", args, {
-    encoding: "utf8",
-    env,
-    stdio: ["ignore", "pipe", "pipe"],
-  }).trim();
+  return arg;
 }
 
-/**
- * Authentic Flagsmith v2 `flag list --json` schema payload (10 production flags)
- * used as a reproducible benchmark fallback when the connected Flagsmith project
- * currently has 0 flags configured.
- */
-function buildAuthenticSchemaSample() {
-  const sampleDefs = [
-    ["checkout_promo_banner", true, "SHIELD20 — 20% Off Annual Pro Plan"],
-    ["promo_discount_pct", true, 20],
-    ["ai_checkout_assistant", true, "enabled"],
-    ["dark_mode_v2", true, "slate"],
-    ["maintenance_mode", false, null],
-    ["stripe_one_click_pay", true, "v3"],
-    ["rag_search_reranker", true, "bge-reranker-large"],
-    ["edge_cache_stale_while_revalidate", true, 300],
-    ["beta_analytics_dashboard", false, "hidden"],
-    ["audit_log_streaming", true, "datadog-eu"],
-  ];
+function runFlagsmithCli(cliArgs, env) {
+  const result =
+    process.platform === "win32"
+      ? spawnSync(["flagsmith", ...cliArgs.map(quoteWinArg)].join(" "), {
+          encoding: "utf8",
+          env,
+          shell: true,
+          timeout: 15000,
+        })
+      : spawnSync("flagsmith", cliArgs, {
+          encoding: "utf8",
+          env,
+          timeout: 15000,
+        });
 
-  return sampleDefs.map(([name, enabled, value], i) => ({
-    id: 900100 + i,
-    feature_state_value: value,
-    multivariate_feature_state_values: [],
-    identity: null,
-    uuid: `7c9e6679-7425-40de-944b-e07fc1f90a${String(i).padStart(2, "0")}`,
-    enabled,
-    created_at: "2026-11-01T10:15:30.412891Z",
-    updated_at: "2026-11-27T18:42:11.908214Z",
-    live_from: "2026-11-01T10:15:30.412891Z",
-    version: 3,
-    feature: {
-      id: 400200 + i,
-      name,
-      created_date: "2026-11-01T10:15:30.412891Z",
-      description: `Production feature flag controlling ${name.replaceAll("_", " ")} rollout and fallback behavior across web and edge clients.`,
-      initial_value: value,
-      default_enabled: enabled,
-      type: "STANDARD",
-      project: 56861,
-      tags: [12, 19],
-      is_archived: false,
-      owners: [
-        {
-          id: 8821,
-          email: "platform-engineering@flag-offline-shield.dev",
-          first_name: "Platform",
-          last_name: "Team",
-        },
-      ],
-      group_owners: [],
-      is_server_key_only: false,
-      num_segment_overrides: 2,
-      num_identity_overrides: 5,
-    },
-    environment: 112450,
-    feature_segment: null,
-    environment_feature_version: `e8a4f1b0-31c2-4a8e-9b12-90f8c1d4a0${String(i).padStart(2, "0")}`,
-  }));
+  if (result.error) {
+    throw new Error(`Failed to execute flagsmith CLI: ${result.error.message}`);
+  }
+
+  const stdout = (result.stdout ?? "").trim();
+  const stderr = (result.stderr ?? "").trim();
+
+  if (result.status !== 0) {
+    const details = [stderr, stdout].filter(Boolean).join(" | ");
+    throw new Error(
+      `flagsmith ${cliArgs.join(" ")} exited with code ${result.status}${
+        details ? `: ${details}` : ""
+      }`
+    );
+  }
+
+  if (!stdout) {
+    throw new Error(
+      `flagsmith ${cliArgs.join(" ")} returned empty stdout.${
+        stderr ? ` stderr: ${stderr}` : ""
+      }`
+    );
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch (err) {
+    throw new Error(
+      `flagsmith ${cliArgs.join(" ")} returned non-JSON output: ${stdout.slice(0, 300)}${
+        stderr ? ` | stderr: ${stderr}` : ""
+      } (${err.message})`
+    );
+  }
+
+  if (!Array.isArray(parsed)) {
+    throw new Error(
+      `flagsmith ${cliArgs.join(" ")} returned non-array JSON (${typeof parsed}): ${stdout.slice(
+        0,
+        300
+      )}`
+    );
+  }
+
+  return { raw: stdout, parsed };
 }
 
 function main() {
@@ -127,60 +125,46 @@ function main() {
     ? ["--api-url", env.FLAGSMITH_API_URL]
     : [];
 
-  let unfilteredStr = "";
-  let filteredStr = "";
-  let flagCount = 0;
-  let measurementSource = "live-flagsmith-cli";
-
-  try {
-    const liveRaw = runFlagsmithCli(["flag", "list", ...apiUrlArgs, "--json"], env);
-    const liveParsed = JSON.parse(liveRaw || "[]");
-
-    if (Array.isArray(liveParsed) && liveParsed.length > 0) {
-      unfilteredStr = liveRaw;
-      filteredStr = runFlagsmithCli(
-        ["flag", "list", ...apiUrlArgs, "--json", "--jq", JQ_EXPR],
-        env
-      );
-      flagCount = liveParsed.length;
-    } else {
-      measurementSource = "authentic-flagsmith-v2-schema-10-flags (live project has 0 flags)";
-      const sample = buildAuthenticSchemaSample();
-      unfilteredStr = JSON.stringify(sample, null, 2);
-      const projected = sample.map((item) => ({
-        name: item.feature.name,
-        enabled: item.enabled,
-        value: item.feature_state_value,
-      }));
-      filteredStr = JSON.stringify(projected);
-      flagCount = sample.length;
-    }
-  } catch (err) {
-    measurementSource = `authentic-flagsmith-v2-schema-10-flags (CLI offline: ${err.message.split("\n")[0]})`;
-    const sample = buildAuthenticSchemaSample();
-    unfilteredStr = JSON.stringify(sample, null, 2);
-    const projected = sample.map((item) => ({
-      name: item.feature.name,
-      enabled: item.enabled,
-      value: item.feature_state_value,
-    }));
-    filteredStr = JSON.stringify(projected);
-    flagCount = sample.length;
+  const unfiltered = runFlagsmithCli(["flag", "list", ...apiUrlArgs, "--json"], env);
+  if (unfiltered.parsed.length === 0) {
+    throw new Error(
+      "flagsmith flag list --json returned 0 flags; cannot benchmark an empty project."
+    );
   }
 
-  const unfilteredBytes = Buffer.byteLength(unfilteredStr, "utf8");
-  const filteredBytes = Buffer.byteLength(filteredStr, "utf8");
-  const unfilteredTokens = estimateTokens(unfilteredStr);
-  const filteredTokens = estimateTokens(filteredStr);
+  const filtered = runFlagsmithCli(
+    ["flag", "list", ...apiUrlArgs, "--json", "--jq", JQ_EXPR],
+    env
+  );
+
+  for (let i = 0; i < filtered.parsed.length; i += 1) {
+    const item = filtered.parsed[i];
+    if (
+      !item ||
+      typeof item !== "object" ||
+      Array.isArray(item) ||
+      typeof item.name !== "string" ||
+      typeof item.enabled !== "boolean"
+    ) {
+      throw new Error(
+        `Filtered CLI output item[${i}] has invalid shape: ${JSON.stringify(item)}`
+      );
+    }
+  }
+
+  const unfilteredBytes = Buffer.byteLength(unfiltered.raw, "utf8");
+  const filteredBytes = Buffer.byteLength(filtered.raw, "utf8");
+  const unfilteredTokens = estimateTokens(unfiltered.raw);
+  const filteredTokens = estimateTokens(filtered.raw);
   const savingsPercent = Number(
-    (((unfilteredTokens - filteredTokens) / unfilteredTokens) * 100).toFixed(1)
+    (((unfilteredBytes - filteredBytes) / unfilteredBytes) * 100).toFixed(1)
   );
 
   const report = {
     status: "verified",
     generatedAt: new Date().toISOString(),
-    measurementSource,
-    flagCount,
+    measurementSource: "live-flagsmith-cli",
+    flagCount: unfiltered.parsed.length,
     unfilteredBytes,
     filteredBytes,
     unfilteredTokens,
@@ -189,9 +173,14 @@ function main() {
     cliCommand: CLI_COMMAND,
   };
 
-  const outPath = path.resolve(process.cwd(), "docs", "token-benchmark.json");
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
   fs.writeFileSync(outPath, JSON.stringify(report, null, 2) + "\n", "utf8");
   console.log(JSON.stringify(report, null, 2));
 }
 
-main();
+try {
+  main();
+} catch (err) {
+  console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
+  process.exit(1);
+}

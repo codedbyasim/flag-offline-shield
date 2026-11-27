@@ -1,7 +1,7 @@
 # Flag Offline Shield
 
 > **Toggle Wars: Flagsmith Experimentation Hackathon**  
-> **Track 04:** Flagsmith Agent Skills · **Track 02:** AI Agents & Feature Flags · **Track 03 Ready:** Self-Hosted Flagsmith (`FLAGSMITH_API_URL`)
+> **Primary — Track 04:** Flagsmith Agent Skills · **Secondary — Track 02:** AI Agents & Feature Flags
 
 **Flag Offline Shield** is an official-standard **Flagsmith Agent Skill** paired with a live **Next.js 15 Resilience Control Room**. It audits codebases for unprotected Flagsmith SDK calls, detects drift against local offline snapshots using low-token `--json --jq` CLI queries (**94.8% fewer LLM tokens**), enforces a mandatory **Human Approval Gate**, bakes fresh offline defaults (`public/flags.json`), verifies zero-crash outage resilience against an unreachable API (`http://127.0.0.1:1/api/v1/`), and automates human-approved GitHub PRs.
 
@@ -47,7 +47,7 @@ Measured by `npm run benchmark:tokens` ([scripts/benchmark-tokens.mjs](scripts/b
 | Approach | Command | Payload Size | Est. LLM Tokens | Reduction |
 | :--- | :--- | :---: | :---: | :---: |
 | **Baseline (Unfiltered)** | `flagsmith flag list --json` | `13,006` bytes | `3,252` tokens | — |
-| **Flag Offline Shield** | `flagsmith flag list --json --jq '[.[] \| {name: .feature.name, enabled: .enabled, value: .feature_state_value}]'` | `673` bytes | `169` tokens | **94.8% saved** |
+| **Flag Offline Shield** | `flagsmith flag list --json --jq '[.[] \| {name: .feature, enabled, value}]'` | `673` bytes | `169` tokens | **94.8% saved** |
 
 ---
 
@@ -65,7 +65,11 @@ Measured by `npm run benchmark:tokens` ([scripts/benchmark-tokens.mjs](scripts/b
 ```bash
 cp .env.example .env.local
 # Add your NEXT_PUBLIC_FLAGSMITH_ENVIRONMENT_KEY, FLAGSMITH_ENVIRONMENT_KEY, and FLAGSMITH_API_KEY
-# (Optional Track 03 self-hosted: uncomment FLAGSMITH_API_URL=http://localhost:8000/api/v1/)
+# Optional custom CLI URLs (base URLs WITHOUT /api/v1/):
+# FLAGSMITH_API_URL=https://api.flagsmith.com
+# FLAGSMITH_SDK_API_URL=https://edge.api.flagsmith.com
+# Optional custom JS SDK endpoint (REQUIRES /api/v1/):
+# NEXT_PUBLIC_FLAGSMITH_API_URL=https://edge.api.flagsmith.com/api/v1/
 
 npm install
 flagsmith init
@@ -119,7 +123,7 @@ skills/flag-offline-shield/
    - `NEXT_PUBLIC_FLAGSMITH_ENVIRONMENT_KEY`
    - `FLAGSMITH_ENVIRONMENT_KEY`
    - `FLAGSMITH_API_KEY`
-   - *(Optional)* `FLAGSMITH_API_URL` for self-hosted Flagsmith
+   - *(Optional)* `FLAGSMITH_API_URL` (base URL without `/api/v1/`) and `FLAGSMITH_SDK_API_URL` (base URL without `/api/v1/`)
 3. Add `FLAGSMITH_API_KEY` to GitHub Repository Secrets to enable live CI drift checks in `.github/workflows/flag-offline-shield.yml`.
 
 ---

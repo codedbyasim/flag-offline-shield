@@ -11,7 +11,9 @@ End-to-end defensive coding, drift detection, and offline resilience workflow fo
 - Project bound via `flagsmith init` (writes `flagsmith.json`) and authenticated via `flagsmith login` or `FLAGSMITH_API_KEY`
 - Node.js 18+ (for `scripts/check-drift.mjs`)
 - GitHub CLI (`gh`) authenticated via `gh auth login` (for Step 6 PR creation)
-- **Self-Hosted Flagsmith (Optional):** Set `FLAGSMITH_API_URL` (or pass `--api-url`) to target a self-hosted instance.
+- **Custom API URLs (Optional):**
+  - `FLAGSMITH_API_URL` (`--api-url`): Management API base URL **without** `/api/v1/` (e.g., `https://api.flagsmith.com`).
+  - `FLAGSMITH_SDK_API_URL` (`--sdk-api-url`): SDK API base URL **without** `/api/v1/` used by `flagsmith eval` (e.g., `https://edge.api.flagsmith.com`).
 
 ## Strict Safety & Token Rules
 1. **Token Efficiency (Mandatory):** Always pair `--json` with `--jq '<minimal filter>'` or use the bundled scripts in `scripts/`. Never dump raw, unfiltered Flagsmith REST/CLI responses into the context window.
@@ -27,7 +29,7 @@ bash skills/flag-offline-shield/scripts/audit-flags.sh
 ```
 Under the hood, this executes the official Flagsmith CLI with a strict `--jq` projection:
 ```bash
-flagsmith flag list --json --jq '[.[] | {name: .feature.name, enabled: .enabled, value: .feature_state_value}]'
+flagsmith flag list --json --jq '[.[] | {name: .feature, enabled, value}]'
 ```
 Only `{name, enabled, value}` enters agent context.
 
@@ -58,9 +60,10 @@ Then ask explicitly:
 
 ### Step 4: Bake Fresh Offline Defaults & Patch Fallbacks
 After human approval:
-1. Bake fresh frontend offline defaults:
+1. Bake fresh frontend offline defaults into a temporary file, validate that it is valid JSON containing a `flags` object (because the `@flagsmith/cli` v2.0.0 npm wrapper may exit `0` on failure), and only then replace `public/flags.json`:
    ```bash
-   flagsmith eval --js > public/flags.json
+   flagsmith eval --js > public/flags.json.tmp
+   node -e 'const d = JSON.parse(require("node:fs").readFileSync("public/flags.json.tmp","utf8")); if (!d || typeof d.flags !== "object" || Array.isArray(d.flags)) process.exit(1);' && mv public/flags.json.tmp public/flags.json
    ```
 2. If the project uses server-side local evaluation, bake the environment document:
    ```bash

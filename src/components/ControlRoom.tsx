@@ -37,11 +37,34 @@ export function ControlRoom({
       if (res.ok) {
         const data = (await res.json()) as AuditReport;
         setAuditReport(data);
+      } else {
+        let errorMessage = `Audit request failed (HTTP ${res.status})`;
+        try {
+          const errBody = (await res.json()) as { error?: string };
+          if (errBody?.error) errorMessage = errBody.error;
+        } catch {
+          // ignore JSON parse failure on error body
+        }
+        setAuditReport({
+          source: mode === "fixture" ? "fixture" : "cli",
+          snapshotPath: "public/flags.json",
+          snapshotExists: Boolean(snapshot?.flags),
+          liveCount: 0,
+          inSyncCount: 0,
+          driftCount: 0,
+          unprotectedCalls: 0,
+          unprotectedInits: 0,
+          flags: [],
+          drift: [],
+          sdkInits: [],
+          callSites: [],
+          cliError: errorMessage,
+        });
       }
     } finally {
       setAuditLoading(false);
     }
-  }, []);
+  }, [snapshot]);
 
   const refreshSnapshot = useCallback(async () => {
     try {

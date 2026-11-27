@@ -1,9 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
-import { execFileSync, execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import {
+  runFlagsmithEvalJs,
+  writeSnapshotAtomically,
+} from "@/lib/flagsmith-cli";
 
 export const dynamic = "force-dynamic";
+
+function resolveSdkApiEndpoint(env: NodeJS.ProcessEnv): string {
+  if (env.NEXT_PUBLIC_FLAGSMITH_API_URL) {
+    return env.NEXT_PUBLIC_FLAGSMITH_API_URL;
+  }
+  if (env.FLAGSMITH_SDK_API_URL) {
+    return `${env.FLAGSMITH_SDK_API_URL.replace(/\/+$/, "")}/api/v1/`;
+  }
+  return "https://edge.api.flagsmith.com/api/v1/";
+}
 
 export async function POST(request: NextRequest) {
   let body: { approved?: boolean; mode?: "live" | "fixture" };
@@ -46,6 +59,10 @@ export async function POST(request: NextRequest) {
         fs.readFileSync(fixturePath, "utf8")
       ) as Array<{ name: string; enabled: boolean; value: unknown }>;
 
+      if (!Array.isArray(fixtureFlags)) {
+        throw new Error("Fixture file does not contain a JSON array.");
+      }
+
       const baked: Record<
         string,
         { id: number; enabled: boolean; value: unknown }
@@ -59,19 +76,13 @@ export async function POST(request: NextRequest) {
       });
 
       const snapshotObj = {
-        api:
-          process.env.FLAGSMITH_API_URL ||
-          "https://edge.api.flagsmith.com/api/v1/",
+        api: resolveSdkApiEndpoint(process.env),
         environmentID:
           process.env.NEXT_PUBLIC_FLAGSMITH_ENVIRONMENT_KEY ||
           "Tzr9T82NVBStFsWXsDjo3k",
         flags: baked,
       };
-      fs.writeFileSync(
-        snapshotPath,
-        JSON.stringify(snapshotObj, null, 2) + "\n",
-        "utf8"
-      );
+      writeSnapshotAtomically(snapshotPath, snapshotObj);
 
       return NextResponse.json({
         ok: true,
@@ -83,45 +94,15 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // Live Flagsmith CLI bake (`flagsmith eval --js`)
-    const env = { ...process.env };
-    let raw: string;
-    if (process.platform === "win32") {
-      const apiFlag = env.FLAGSMITH_API_URL
-        ? ` --api-url "${env.FLAGSMITH_API_URL}"`
-        : "";
-      raw = execSync(`flagsmith eval --js${apiFlag}`, {
-        cwd: rootDir,
-        encoding: "utf8",
-        env,
-        timeout: 15000,
-      });
-    } else {
-      const extraArgs = env.FLAGSMITH_API_URL
-        ? ["--api-url", env.FLAGSMITH_API_URL]
-        : [];
-      raw = execFileSync("flagsmith", ["eval", "--js", ...extraArgs], {
-        cwd: rootDir,
-        encoding: "utf8",
-        env,
-        timeout: 15000,
-      });
-    }
-
-    const parsed = JSON.parse(raw) as {
-      flags?: Record<string, unknown>;
-    };
-    fs.writeFileSync(
-      snapshotPath,
-      JSON.stringify(parsed, null, 2) + "\n",
-      "utf8"
-    );
+    // Live Flagsmith CLI bake (`flagsmith eval --js`, uses --sdk-api-url when FLAGSMITH_SDK_API_URL is set)
+    const parsed = runFlagsmithEvalJs({ cwd: rootDir, env: { ...process.env } });
+    writeSnapshotAtomically(snapshotPath, parsed);
 
     return NextResponse.json({
       ok: true,
       mode: "live",
       syncedAt: new Date().toISOString(),
-      flagCount: parsed.flags ? Object.keys(parsed.flags).length : 0,
+      flagCount: Object.keys(parsed.flags).length,
       snapshotPath: "public/flags.json",
       command: "flagsmith eval --js > public/flags.json",
     });

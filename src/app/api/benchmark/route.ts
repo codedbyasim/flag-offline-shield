@@ -5,7 +5,7 @@ import type { TokenBenchmarkData } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
-const CLI_CMD = `flagsmith flag list --json --jq '[.[] | {name: .feature.name, enabled: .enabled, value: .feature_state_value}]'`;
+const CLI_CMD = `flagsmith flag list --json --jq '[.[] | {name: .feature, enabled, value}]'`;
 
 export async function GET() {
   const benchmarkPath = path.join(

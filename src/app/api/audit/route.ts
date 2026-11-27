@@ -48,8 +48,11 @@ export async function GET(request: NextRequest) {
       headers: { "Cache-Control": "no-store" },
     });
   } catch (err) {
+    const execErr = err as { stderr?: string | Buffer; message?: string };
+    const stderr = execErr?.stderr ? String(execErr.stderr).trim() : "";
     const message =
-      err instanceof Error ? err.message : "Failed to run drift audit script";
+      stderr ||
+      (err instanceof Error ? err.message : "Failed to run drift audit script");
     return NextResponse.json(
       { error: message },
       { status: 500, headers: { "Cache-Control": "no-store" } }

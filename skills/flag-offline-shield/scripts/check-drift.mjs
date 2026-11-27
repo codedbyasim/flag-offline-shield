@@ -7,7 +7,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync, execSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 
 const args = process.argv.slice(2);
 const getArg = (flag, fallback = null) => {
@@ -18,7 +18,7 @@ const getArg = (flag, fallback = null) => {
 const srcDir = getArg("--src", "./src");
 const snapshotPath = getArg("--snapshot", "./public/flags.json");
 const liveFilePath = getArg("--live-file", null);
-const jqExpr = "[.[] | {name: .feature.name, enabled: .enabled, value: .feature_state_value}]";
+const jqExpr = "[.[] | {name: .feature, enabled, value}]";
 
 /**
  * Loads FLAGSMITH_* keys from .env.local into a copy of process.env if unset.
@@ -43,44 +43,118 @@ function buildEnv() {
   return env;
 }
 
+function quoteWinArg(arg) {
+  if (/[\s|&<>^"%!]/.test(arg)) {
+    return `"${arg.replace(/"/g, '\\"')}"`;
+  }
+  return arg;
+}
+
+function runFlagsmith(cliArgs, env) {
+  if (process.platform === "win32") {
+    const cmdLine = ["flagsmith", ...cliArgs.map(quoteWinArg)].join(" ");
+    return spawnSync(cmdLine, {
+      encoding: "utf8",
+      env,
+      shell: true,
+      timeout: 15000,
+    });
+  }
+  return spawnSync("flagsmith", cliArgs, {
+    encoding: "utf8",
+    env,
+    timeout: 15000,
+  });
+}
+
+function parseValidatedFlagArray(rawStdout, stderrText, sourceLabel) {
+  const trimmed = (rawStdout ?? "").trim();
+  const stderr = (stderrText ?? "").trim();
+
+  if (!trimmed) {
+    throw new Error(
+      `${sourceLabel} returned empty stdout.${stderr ? ` stderr: ${stderr}` : ""}`
+    );
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch (err) {
+    throw new Error(
+      `${sourceLabel} returned non-JSON output: ${trimmed.slice(0, 300)}${
+        stderr ? ` | stderr: ${stderr}` : ""
+      } (${err.message})`
+    );
+  }
+
+  if (!Array.isArray(parsed)) {
+    throw new Error(
+      `${sourceLabel} returned non-array JSON (${typeof parsed}): ${trimmed.slice(0, 300)}`
+    );
+  }
+
+  for (let i = 0; i < parsed.length; i += 1) {
+    const item = parsed[i];
+    if (
+      !item ||
+      typeof item !== "object" ||
+      Array.isArray(item) ||
+      typeof item.name !== "string" ||
+      typeof item.enabled !== "boolean"
+    ) {
+      throw new Error(
+        `${sourceLabel} item[${i}] has invalid shape (expected {name: string, enabled: boolean, value}): ${JSON.stringify(
+          item
+        )}`
+      );
+    }
+  }
+
+  return parsed;
+}
+
 function loadLiveFlags() {
   if (liveFilePath) {
+    let raw;
     try {
-      const parsed = JSON.parse(fs.readFileSync(liveFilePath, "utf8"));
-      return { source: "fixture", flags: Array.isArray(parsed) ? parsed : [] };
+      raw = fs.readFileSync(liveFilePath, "utf8");
     } catch (err) {
-      return { source: "fixture", error: `Failed to read live fixture ${liveFilePath}: ${err.message}` };
+      throw new Error(`Failed to read live fixture ${liveFilePath}: ${err.message}`);
     }
+    const flags = parseValidatedFlagArray(raw, "", `Live fixture (${liveFilePath})`);
+    return { source: "fixture", flags };
   }
 
   const env = buildEnv();
-  const apiUrlArgs = env.FLAGSMITH_API_URL ? ["--api-url", env.FLAGSMITH_API_URL] : [];
-
-  try {
-    let raw;
-    if (process.platform === "win32") {
-      const apiFlag = env.FLAGSMITH_API_URL ? ` --api-url "${env.FLAGSMITH_API_URL}"` : "";
-      raw = execSync(`flagsmith flag list${apiFlag} --json --jq "${jqExpr}"`, {
-        encoding: "utf8",
-        env,
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-    } else {
-      raw = execFileSync("flagsmith", ["flag", "list", ...apiUrlArgs, "--json", "--jq", jqExpr], {
-        encoding: "utf8",
-        env,
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-    }
-    const parsed = JSON.parse(raw.trim() || "[]");
-    return { source: "cli", flags: Array.isArray(parsed) ? parsed : [] };
-  } catch (err) {
-    const stderr = err?.stderr ? String(err.stderr).trim() : err.message;
-    return {
-      source: "cli",
-      error: `Could not query live Flagsmith CLI. Ensure \`flagsmith init\` and FLAGSMITH_API_KEY are configured. (${stderr})`,
-    };
+  const cliArgs = ["flag", "list"];
+  if (env.FLAGSMITH_API_URL) {
+    cliArgs.push("--api-url", env.FLAGSMITH_API_URL);
   }
+  cliArgs.push("--json", "--jq", jqExpr);
+
+  const result = runFlagsmith(cliArgs, env);
+  if (result.error) {
+    throw new Error(`Failed to execute flagsmith CLI: ${result.error.message}`);
+  }
+  if (result.status !== 0) {
+    const details = [result.stderr, result.stdout]
+      .map((s) => (s ?? "").trim())
+      .filter(Boolean)
+      .join(" | ");
+    throw new Error(
+      `flagsmith flag list exited with code ${result.status}${details ? `: ${details}` : ""}`
+    );
+  }
+
+  // @flagsmith/cli v2.0.0 npm wrapper may exit 0 even when the native binary fails.
+  // Always validate stdout is non-empty JSON array of {name, enabled, value}.
+  const flags = parseValidatedFlagArray(
+    result.stdout,
+    result.stderr,
+    "flagsmith flag list"
+  );
+  return { source: "cli", flags };
 }
 
 function loadSnapshot(filePath) {
@@ -203,18 +277,25 @@ function computeDrift(liveFlags, snapshot) {
   return allFlagStatuses;
 }
 
-const liveResult = loadLiveFlags();
+let liveResult;
+try {
+  liveResult = loadLiveFlags();
+} catch (err) {
+  console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
+  process.exit(1);
+}
+
 const snapshot = loadSnapshot(snapshotPath);
 const { callSites, sdkInits } = scanCodebase(srcDir);
 
-const flags = Array.isArray(liveResult.flags) ? computeDrift(liveResult.flags, snapshot) : [];
+const flags = computeDrift(liveResult.flags, snapshot);
 const drift = flags.filter((f) => f.status !== "IN_SYNC");
 
 const summary = {
   source: liveResult.source,
   snapshotPath: toPosixRelative(path.resolve(snapshotPath)),
   snapshotExists: Boolean(snapshot),
-  liveCount: Array.isArray(liveResult.flags) ? liveResult.flags.length : 0,
+  liveCount: liveResult.flags.length,
   inSyncCount: flags.filter((f) => f.status === "IN_SYNC").length,
   driftCount: drift.length,
   unprotectedCalls: callSites.filter((c) => !c.hasInlineFallback).length,
@@ -223,7 +304,6 @@ const summary = {
   drift,
   sdkInits,
   callSites,
-  ...(liveResult.error ? { cliError: liveResult.error } : {}),
 };
 
 console.log(JSON.stringify(summary, null, 2));

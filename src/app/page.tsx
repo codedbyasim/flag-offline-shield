@@ -5,7 +5,7 @@ import type { OfflineSnapshot, TokenBenchmarkData } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
-const DEFAULT_CLI_CMD = `flagsmith flag list --json --jq '[.[] | {name: .feature.name, enabled: .enabled, value: .feature_state_value}]'`;
+const DEFAULT_CLI_CMD = `flagsmith flag list --json --jq '[.[] | {name: .feature, enabled, value}]'`;
 
 function loadInitialSnapshot(): OfflineSnapshot {
   const filePath = path.join(process.cwd(), "public", "flags.json");
