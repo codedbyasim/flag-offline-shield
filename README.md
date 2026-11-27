@@ -87,8 +87,8 @@ Toggle **"Simulate Flagsmith API Outage"** in the top control bar to watch the *
 # Low-token drift & fallback audit
 npm run audit:flags
 
-# Automated outage resilience suite (forces unreachable Flagsmith endpoint)
-FLAGSMITH_API_URL=http://127.0.0.1:1/api/v1/ npm test
+# Automated outage resilience suite (local mock SDK server positive control + dead endpoint http://127.0.0.1:1/api/v1/)
+npm test
 
 # Re-run Token Efficiency Benchmark -> docs/token-benchmark.json
 npm run benchmark:tokens

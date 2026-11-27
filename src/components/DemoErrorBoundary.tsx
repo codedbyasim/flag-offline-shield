@@ -11,6 +11,7 @@ interface DemoErrorBoundaryProps {
 
 interface DemoErrorBoundaryState {
   hasError: boolean;
+  errorName: string;
   errorMessage: string;
 }
 
@@ -20,19 +21,20 @@ export class DemoErrorBoundary extends React.Component<
 > {
   constructor(props: DemoErrorBoundaryProps) {
     super(props);
-    this.state = { hasError: false, errorMessage: "" };
+    this.state = { hasError: false, errorName: "", errorMessage: "" };
   }
 
   static getDerivedStateFromError(error: Error): DemoErrorBoundaryState {
     return {
       hasError: true,
+      errorName: error.name || "Error",
       errorMessage: error.message || "Unhandled runtime exception",
     };
   }
 
   componentDidUpdate(prevProps: DemoErrorBoundaryProps) {
     if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
-      this.setState({ hasError: false, errorMessage: "" });
+      this.setState({ hasError: false, errorName: "", errorMessage: "" });
     }
   }
 
@@ -48,10 +50,10 @@ export class DemoErrorBoundary extends React.Component<
             <div className="min-w-0 flex-1 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-sm font-semibold text-red-200">
-                  TypeError — Checkout Banner Crashed
+                  {this.state.errorName}
                 </p>
                 <span className="rounded bg-[#EF4444]/20 px-2 py-0.5 font-mono text-[11px] font-medium text-red-300">
-                  ERROR BOUNDARY TRIGGERED
+                  ERROR BOUNDARY
                 </span>
               </div>
               <p className="font-mono text-xs text-red-300/90 break-words">
@@ -59,12 +61,15 @@ export class DemoErrorBoundary extends React.Component<
               </p>
               <div className="rounded bg-[#0B0F19]/80 px-3 py-2 font-mono text-[11px] text-slate-400">
                 <div>Endpoint: {this.props.apiUrl}</div>
-                <div>defaultFlags: undefined | cacheFlags: false</div>
               </div>
               <button
                 type="button"
                 onClick={() =>
-                  this.setState({ hasError: false, errorMessage: "" })
+                  this.setState({
+                    hasError: false,
+                    errorName: "",
+                    errorMessage: "",
+                  })
                 }
                 className="inline-flex items-center gap-1.5 rounded-md border border-red-400/30 bg-red-500/10 px-2.5 py-1 text-xs font-medium text-red-200 transition hover:bg-red-500/20"
               >

@@ -46,9 +46,7 @@ jobs:
           npm run typecheck
           npm run lint
 
-      - name: Verify Outage Resilience (Unreachable API Endpoint)
-        env:
-          FLAGSMITH_API_URL: http://127.0.0.1:1/api/v1/
+      - name: Verify Outage Resilience (Mock Server Control + Unreachable Endpoint)
         run: npm test
 
       - name: Run Low-Token Drift & Fallback Audit (--json --jq)

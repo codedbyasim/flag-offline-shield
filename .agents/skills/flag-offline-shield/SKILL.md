@@ -71,12 +71,12 @@ After human approval:
    ```
 3. Patch SDK initializations to pass `defaultFlags` (or `serverState`) hydrated from `public/flags.json`, and add safe inline fallbacks to any unprotected call sites.
 
-### Step 5: Verify Outage Resilience (Zero-Crash Proof)
-Run the project's test suite against an unreachable Flagsmith API endpoint:
+### Step 5: Verify Outage Resilience
+Run the project's outage test suite (tests live mock SDK positive control and unreachable endpoint `http://127.0.0.1:1/api/v1/`, configurable via `FLAGSMITH_OUTAGE_TEST_URL`):
 ```bash
-FLAGSMITH_API_URL=http://127.0.0.1:1/api/v1/ npm test
+npm test
 ```
-Verify that the application boots cleanly with zero unhandled exceptions and serves the baked offline defaults from `public/flags.json`.
+Verify that the shielded client returns baked defaults from `public/flags.json` when the SDK endpoint is unreachable and live server values when reachable.
 
 ### Step 6: Open Human-Approved Pull Request
 Create a dedicated branch, commit the offline snapshot and fallback patches, and open a PR with `gh pr create`:
@@ -88,5 +88,5 @@ gh pr create --title "chore(flags): sync offline defaults & harden Flagsmith fal
 ```
 Include in the PR description:
 - Audit Impact & Drift Summary table
-- Outage resilience test results (`FLAGSMITH_API_URL=http://127.0.0.1:1/api/v1/`)
+- Outage resilience test results (`npm test`, including live mock server control and unreachable `http://127.0.0.1:1/api/v1/`)
 - Recorded CLI token efficiency metrics (Unfiltered vs. `--json --jq`)

@@ -1,4 +1,17 @@
 {
   "api": "https://edge.api.flagsmith.com/api/v1/",
-  "flags": {}
+  "flags": {
+    "ai_checkout_assistant": {
+      "enabled": true,
+      "value": null
+    },
+    "checkout_promo_banner": {
+      "enabled": true,
+      "value": "FLASH20"
+    },
+    "promo_discount_pct": {
+      "enabled": true,
+      "value": 20
+    }
+  }
 }

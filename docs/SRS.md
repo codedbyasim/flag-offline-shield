@@ -90,7 +90,7 @@ Engineering teams rely on feature flags for safe rollouts, yet frequently forget
 
 ### FR-5: Offline Snapshot Baking & Outage Resilience Test
 - Generates fresh offline state via `flagsmith eval --js > public/flags.json` (and `flagsmith environment document` for server local evaluation).
-- Runs an automated test suite with `FLAGSMITH_API_URL=http://127.0.0.1:1/api/v1/` proving the shielded app loads with zero crashes and serves baked defaults.
+- Runs an automated test suite (`npm test`, configurable via `FLAGSMITH_OUTAGE_TEST_URL`, default `http://127.0.0.1:1/api/v1/`) proving the shielded client serves live values when reachable and baked defaults during an outage.
 
 ### FR-6: Automated Token Count Benchmark (Track 04 Requirement)
 - A dedicated benchmark script (`scripts/benchmark-tokens.mjs`) compares:

@@ -1,7 +1,9 @@
-import { describe, expect, it } from "vitest";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   initShieldedFlagsmith,
   initVulnerableFlagsmith,
@@ -15,36 +17,155 @@ const snapshot = JSON.parse(
   fs.readFileSync(snapshotPath, "utf8")
 ) as OfflineSnapshot;
 
-describe("Flagsmith Outage Resilience (FLAGSMITH_API_URL=http://127.0.0.1:1/api/v1/)", () => {
-  it("proves the UNPROTECTED client fails on outage and leaves flag values undefined", async () => {
-    const result = await initVulnerableFlagsmith(true);
+const OUTAGE_ENDPOINT =
+  process.env.FLAGSMITH_OUTAGE_TEST_URL || UNREACHABLE_API_URL;
 
-    expect(result.apiUrl).toBe(UNREACHABLE_API_URL);
-    expect(result.source).toBe("failed");
+describe("Flagsmith Outage Resilience (flagsmith/isomorphic: live mock control vs. dead endpoint)", () => {
+  let mockServer: http.Server;
+  let mockApiUrl: string;
+  let requestCount = 0;
 
-    const promoValue = result.instance.getValue("checkout_promo_banner");
-    expect(promoValue).toBeNull();
+  beforeAll(async () => {
+    mockServer = http.createServer((req, res) => {
+      if (req.url?.startsWith("/api/v1/flags")) {
+        requestCount += 1;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify([
+            {
+              feature: {
+                id: 101,
+                name: "checkout_promo_banner",
+                type: "STANDARD",
+              },
+              enabled: true,
+              feature_state_value: "LIVE_SERVER_50",
+            },
+            {
+              feature: {
+                id: 102,
+                name: "promo_discount_pct",
+                type: "STANDARD",
+              },
+              enabled: true,
+              feature_state_value: 50,
+            },
+            {
+              feature: {
+                id: 103,
+                name: "ai_checkout_assistant",
+                type: "STANDARD",
+              },
+              enabled: false,
+              feature_state_value: null,
+            },
+          ])
+        );
+        return;
+      }
 
-    // Unprotected consumer attempting string operation without fallback crashes
-    expect(() => (promoValue as unknown as string).toUpperCase()).toThrow(
-      TypeError
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ detail: "Not found" }));
+    });
+
+    await new Promise<void>((resolve) => {
+      mockServer.listen(0, "127.0.0.1", () => resolve());
+    });
+    const { port } = mockServer.address() as AddressInfo;
+    mockApiUrl = `http://127.0.0.1:${port}/api/v1/`;
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((resolve) => {
+      mockServer.close(() => resolve());
+    });
+  });
+
+  it("positive control: returns live server values when SDK endpoint is reachable", async () => {
+    const beforeRequests = requestCount;
+
+    const vulnResult = await initVulnerableFlagsmith(mockApiUrl, "test-env-key");
+    const shieldResult = await initShieldedFlagsmith(
+      mockApiUrl,
+      snapshot.flags,
+      "test-env-key"
+    );
+
+    // Confirm real HTTP requests actually hit the local mock SDK server
+    expect(requestCount - beforeRequests).toBe(2);
+
+    expect(vulnResult.source).toBe("live");
+    expect(vulnResult.sdkSource).toBe("SERVER");
+    expect(vulnResult.errorMessage).toBeUndefined();
+    expect(vulnResult.instance.getValue("checkout_promo_banner")).toBe(
+      "LIVE_SERVER_50"
+    );
+    expect(vulnResult.instance.getValue("promo_discount_pct")).toBe(50);
+    expect(vulnResult.instance.hasFeature("ai_checkout_assistant")).toBe(false);
+
+    expect(shieldResult.source).toBe("live");
+    expect(shieldResult.sdkSource).toBe("SERVER");
+    expect(shieldResult.errorMessage).toBeUndefined();
+    expect(shieldResult.instance.getValue("checkout_promo_banner")).toBe(
+      "LIVE_SERVER_50"
+    );
+    expect(shieldResult.instance.getValue("promo_discount_pct")).toBe(50);
+    expect(shieldResult.instance.hasFeature("ai_checkout_assistant")).toBe(
+      false
     );
   });
 
-  it("proves the SHIELDED client survives API outage with zero crashes using public/flags.json", async () => {
-    const result = await initShieldedFlagsmith(true, snapshot.flags);
+  it("outage: UNPROTECTED client hits a real network error and returns empty flags", async () => {
+    const result = await initVulnerableFlagsmith(
+      OUTAGE_ENDPOINT,
+      "test-env-key"
+    );
 
-    expect(result.apiUrl).toBe(UNREACHABLE_API_URL);
+    expect(result.apiUrl).toBe(OUTAGE_ENDPOINT);
+    expect(result.source).toBe("failed");
+    expect(result.sdkSource).toBe("NONE");
+    expect(result.errorMessage).toBeDefined();
+    // Prove we got a real Node fetch/network error, NOT browser-only XMLHttpRequest error
+    expect(result.errorMessage).not.toMatch(/XMLHttpRequest/i);
+    expect(result.errorMessage).toMatch(
+      /fetch failed|ECONNREFUSED|bad port|network/i
+    );
+
+    expect(result.instance.hasFeature("checkout_promo_banner")).toBe(false);
+    expect(result.instance.getValue("checkout_promo_banner")).toBeNull();
+    expect(result.instance.getValue("promo_discount_pct")).toBeNull();
+  });
+
+  it("outage: SHIELDED client hits a real network error and falls back to baked public/flags.json defaults", async () => {
+    expect(Object.keys(snapshot.flags).length).toBeGreaterThan(0);
+
+    const result = await initShieldedFlagsmith(
+      OUTAGE_ENDPOINT,
+      snapshot.flags,
+      "test-env-key"
+    );
+
+    expect(result.apiUrl).toBe(OUTAGE_ENDPOINT);
     expect(result.source).toBe("offline-default");
+    expect(result.sdkSource).toBe("DEFAULT_FLAGS");
+    expect(result.errorMessage).toBeDefined();
+    expect(result.errorMessage).not.toMatch(/XMLHttpRequest/i);
+    expect(result.errorMessage).toMatch(
+      /fetch failed|ECONNREFUSED|bad port|network/i
+    );
 
-    expect(result.instance.hasFeature("checkout_promo_banner")).toBe(true);
+    expect(result.instance.hasFeature("checkout_promo_banner")).toBe(
+      snapshot.flags.checkout_promo_banner.enabled
+    );
     expect(result.instance.getValue("checkout_promo_banner")).toBe(
       snapshot.flags.checkout_promo_banner.value
     );
     expect(result.instance.getValue("promo_discount_pct")).toBe(
       snapshot.flags.promo_discount_pct.value
     );
-    expect(result.instance.hasFeature("ai_checkout_assistant")).toBe(true);
+    expect(result.instance.hasFeature("ai_checkout_assistant")).toBe(
+      snapshot.flags.ai_checkout_assistant.enabled
+    );
   });
 });
 

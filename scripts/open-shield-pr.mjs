@@ -71,7 +71,7 @@ function buildPrBody(audit, benchmark) {
     tokenLine,
     "",
     "### Verification",
-    "- `FLAGSMITH_API_URL=http://127.0.0.1:1/api/v1/ npm test` — Zero-crash outage resilience verified",
+    "- `npm test` — Outage resilience test suite (local mock SDK control + unreachable `http://127.0.0.1:1/api/v1/`)",
     "- Human Approval Gate confirmed before branch creation & PR submission",
   ].join("\n");
 }

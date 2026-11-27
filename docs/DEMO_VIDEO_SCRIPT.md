@@ -9,7 +9,7 @@
 - [ ] Run `npm run dev` and open `http://localhost:3000` in a clean browser window (1280×720 or 1920×1080, dark mode).
 - [ ] Open a second terminal tab ready with:
   - `npm run audit:flags`
-  - `FLAGSMITH_API_URL=http://127.0.0.1:1/api/v1/ npm test`
+  - `npm test`
   - `npm run pr:dry-run`
 - [ ] Verify `public/flags.json` and `docs/token-benchmark.json` are present.
 - [ ] Close any tabs containing `.env.local` or API keys so no secrets appear on camera!
@@ -45,7 +45,7 @@
 
 ### 2:05 – 2:30 | Automated Outage Tests, CI/CD & Official Skill Portability
 - **Visual:** Switch briefly to terminal and run:
-  1. `FLAGSMITH_API_URL=http://127.0.0.1:1/api/v1/ npm test` (4/4 tests green in < 1s)
+  1. `npm test` (real `flagsmith/isomorphic` mock server positive control + dead endpoint outage tests + CLI integration tests)
   2. `npm run pr:dry-run` (shows human-gated PR body preview)
   3. Briefly show `skills/flag-offline-shield/SKILL.md` and `.github/workflows/flag-offline-shield.yml` (`Flagsmith/setup-cli@v1`).
 - **Narration:**  

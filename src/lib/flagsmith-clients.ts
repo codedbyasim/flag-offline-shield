@@ -1,4 +1,4 @@
-import { createFlagsmithInstance } from "flagsmith";
+import { createFlagsmithInstance, FlagSource } from "flagsmith/isomorphic";
 import type { IFlagsmith, IFlags } from "flagsmith/types";
 import type { OfflineFlagEntry } from "./types";
 
@@ -10,75 +10,104 @@ export const LIVE_API_URL =
 export const CLIENT_ENVIRONMENT_KEY =
   process.env.NEXT_PUBLIC_FLAGSMITH_ENVIRONMENT_KEY || "Tzr9T82NVBStFsWXsDjo3k";
 
+export type EvalSource = "live" | "offline-default" | "cached" | "failed";
+
 export interface SdkEvalResult {
   instance: IFlagsmith;
-  source: "live" | "offline-default" | "failed";
+  source: EvalSource;
+  sdkSource: FlagSource;
   apiUrl: string;
   latencyMs: number;
   errorMessage?: string;
 }
 
+function formatError(err: unknown): string {
+  if (err instanceof Error) {
+    const cause = (err as Error & { cause?: unknown }).cause;
+    if (cause instanceof Error && cause.message) {
+      return `${err.message} (${cause.message})`;
+    }
+    return err.message;
+  }
+  if (typeof err === "string" && err.trim()) {
+    return err.trim();
+  }
+  return "Flagsmith request failed";
+}
+
+function resolveEvalSource(
+  instance: IFlagsmith,
+  networkError: unknown
+): EvalSource {
+  const sdkSource = instance.loadingState?.source ?? FlagSource.NONE;
+  const allFlags = instance.getAllFlags();
+  const hasAnyFlags = Boolean(allFlags && Object.keys(allFlags).length > 0);
+
+  if (!networkError && sdkSource === FlagSource.SERVER) {
+    return "live";
+  }
+  if (sdkSource === FlagSource.DEFAULT_FLAGS && hasAnyFlags) {
+    return "offline-default";
+  }
+  if (sdkSource === FlagSource.CACHE && hasAnyFlags) {
+    return "cached";
+  }
+  return "failed";
+}
+
 /**
  * Intentionally UNPROTECTED Flagsmith SDK initializer (Before Flag Offline Shield).
- * Configures NO defaultFlags and NO local cache. If the API is unreachable,
- * network evaluation rejects and flag reads return undefined.
+ * Configures NO defaultFlags and NO local cache.
+ * Result source is derived strictly from real SDK state and network outcome.
  */
 export async function initVulnerableFlagsmith(
-  simulateOutage: boolean
+  apiUrl: string,
+  environmentID: string = CLIENT_ENVIRONMENT_KEY
 ): Promise<SdkEvalResult> {
-  const apiUrl = simulateOutage ? UNREACHABLE_API_URL : LIVE_API_URL;
   const instance = createFlagsmithInstance();
   const started = performance.now();
 
+  let networkError: unknown = null;
+
   try {
     await instance.init({
-      environmentID: CLIENT_ENVIRONMENT_KEY,
+      environmentID,
       api: apiUrl,
       cacheFlags: false,
       enableLogs: false,
+      onError: (err: unknown) => {
+        networkError = err;
+      },
     });
-
-    const latencyMs = Math.round(performance.now() - started);
-    if (simulateOutage) {
-      return {
-        instance,
-        source: "failed",
-        apiUrl,
-        latencyMs,
-        errorMessage: `Network error: Failed to reach ${apiUrl} (no defaultFlags configured)`,
-      };
-    }
-
-    return {
-      instance,
-      source: "live",
-      apiUrl,
-      latencyMs,
-    };
   } catch (err) {
-    return {
-      instance,
-      source: "failed",
-      apiUrl,
-      latencyMs: Math.round(performance.now() - started),
-      errorMessage:
-        err instanceof Error
-          ? err.message
-          : `Failed to fetch flags from ${apiUrl}`,
-    };
+    networkError = err;
   }
+
+  const effectiveError = networkError ?? instance.loadingState?.error ?? null;
+  const latencyMs = Math.round(performance.now() - started);
+  const source = resolveEvalSource(instance, effectiveError);
+  const sdkSource = instance.loadingState?.source ?? FlagSource.NONE;
+
+  return {
+    instance,
+    source,
+    sdkSource,
+    apiUrl,
+    latencyMs,
+    ...(effectiveError ? { errorMessage: formatError(effectiveError) } : {}),
+  };
 }
 
 /**
  * SHIELDED Flagsmith SDK initializer (After Flag Offline Shield).
- * Hydrates `defaultFlags` directly from baked `public/flags.json` and enables
- * local caching so an API outage fails over cleanly with zero crashes.
+ * Hydrates `defaultFlags` from baked `public/flags.json` and enables browser caching.
+ * Result source is derived strictly from real SDK state (`loadingState.source`) and network outcome.
  */
 export async function initShieldedFlagsmith(
-  simulateOutage: boolean,
-  offlineFlags: Record<string, OfflineFlagEntry>
+  apiUrl: string,
+  offlineFlags: Record<string, OfflineFlagEntry>,
+  environmentID: string = CLIENT_ENVIRONMENT_KEY
 ): Promise<SdkEvalResult> {
-  const apiUrl = simulateOutage ? UNREACHABLE_API_URL : LIVE_API_URL;
   const instance = createFlagsmithInstance();
   const started = performance.now();
 
@@ -91,44 +120,34 @@ export async function initShieldedFlagsmith(
     };
   }
 
-  let networkFailed = false;
-  let errorMessage: string | undefined;
+  let networkError: unknown = null;
 
   try {
     await instance.init({
-      environmentID: CLIENT_ENVIRONMENT_KEY,
+      environmentID,
       api: apiUrl,
       defaultFlags,
-      cacheFlags: true,
+      cacheFlags: typeof window !== "undefined",
       enableLogs: false,
       onError: (err: unknown) => {
-        networkFailed = true;
-        errorMessage =
-          err instanceof Error
-            ? err.message
-            : `Unreachable endpoint ${apiUrl}`;
+        networkError = err;
       },
     });
   } catch (err) {
-    networkFailed = true;
-    errorMessage =
-      err instanceof Error ? err.message : `Unreachable endpoint ${apiUrl}`;
+    networkError = err;
   }
 
+  const effectiveError = networkError ?? instance.loadingState?.error ?? null;
   const latencyMs = Math.round(performance.now() - started);
-  const servingOffline = simulateOutage || networkFailed;
+  const source = resolveEvalSource(instance, effectiveError);
+  const sdkSource = instance.loadingState?.source ?? FlagSource.NONE;
 
   return {
     instance,
-    source: servingOffline ? "offline-default" : "live",
+    source,
+    sdkSource,
     apiUrl,
     latencyMs,
-    ...(servingOffline
-      ? {
-          errorMessage:
-            errorMessage ??
-            `API unreachable (${apiUrl}) — serving baked defaults from public/flags.json`,
-        }
-      : {}),
+    ...(effectiveError ? { errorMessage: formatError(effectiveError) } : {}),
   };
 }
