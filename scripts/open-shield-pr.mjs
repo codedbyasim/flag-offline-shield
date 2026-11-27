@@ -5,9 +5,13 @@
  *
  * Defaults to --dry-run so no branch, commit, or GitHub PR is ever created
  * without explicit developer approval (--approve).
+ *
+ * Actually executes `verify-outage.mjs` and includes its real measured output
+ * in the PR body (written with real newlines via `--body-file`, never `|| true`).
  */
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 
@@ -18,11 +22,28 @@ const mode = isApproved ? "EXECUTE" : "DRY-RUN";
 const rootDir = process.cwd();
 const branchName = "chore/flag-offline-shield-sync";
 
+function resolveGhBinary() {
+  const candidates =
+    process.platform === "win32"
+      ? ["gh.exe", "C:\\Program Files\\GitHub CLI\\gh.exe"]
+      : ["gh"];
+  for (const bin of candidates) {
+    try {
+      execFileSync(bin, ["--version"], { stdio: "ignore" });
+      return bin;
+    } catch {
+      // try next candidate
+    }
+  }
+  return null;
+}
+
 function loadBenchmark() {
   const file = path.join(rootDir, "docs", "token-benchmark.json");
   if (!fs.existsSync(file)) return null;
   try {
-    return JSON.parse(fs.readFileSync(file, "utf8"));
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+    return parsed?.status === "measured" ? parsed : null;
   } catch {
     return null;
   }
@@ -44,50 +65,67 @@ function runAudit() {
   return JSON.parse(raw);
 }
 
-function hasGhCli() {
-  try {
-    execFileSync(process.platform === "win32" ? "gh.exe" : "gh", ["--version"], {
-      stdio: "ignore",
-    });
-    return true;
-  } catch {
-    return false;
+function runOutageCheck() {
+  const scriptPath = path.join(
+    rootDir,
+    "skills",
+    "flag-offline-shield",
+    "scripts",
+    "verify-outage.mjs"
+  );
+  const raw = execFileSync(
+    process.execPath,
+    [scriptPath, "--snapshot", "./public/flags.json"],
+    { cwd: rootDir, encoding: "utf8" }
+  );
+  const parsed = JSON.parse(raw);
+  if (!parsed || parsed.passed !== true) {
+    throw new Error("verify-outage.mjs did not report passed: true");
   }
+  return parsed;
 }
 
-function buildPrBody(audit, benchmark) {
+function buildPrBody(audit, outage, benchmark) {
   const tokenLine =
     benchmark?.cliFlagList && benchmark?.fullDemoRunTotal
       ? `- **Measured CLI Payload:** ${benchmark.cliFlagList.unfilteredBytes} B -> ${benchmark.cliFlagList.filteredBytes} B (${benchmark.cliFlagList.byteReductionPercent}% byte reduction; full demo run: ${benchmark.fullDemoRunTotal.totalBytes} B / ~${benchmark.fullDemoRunTotal.totalEstimatedTokens} est. tokens via bytes/4)`
       : "- **CLI Query:** `flagsmith flag list --json --jq '[.[] | {name: .feature, enabled, value}]'`";
 
-  return [
-    "## Flag Offline Shield — Offline Defaults Sync & Fallback Hardening",
-    "",
-    "### Audit Impact Summary",
-    `- **Live Flags Scanned:** ${audit.summary.liveFlags}`,
-    `- **Drift Items Found:** ${audit.summary.drifted}`,
-    `- **Unprotected SDK Inits:** ${audit.summary.unprotectedInits}`,
-    `- **Unprotected Call Sites:** ${audit.summary.unprotectedCalls}`,
-    tokenLine,
-    "",
-    "### Verification",
-    "- `npm test` — Outage resilience test suite (local mock SDK control + unreachable `http://127.0.0.1:1/api/v1/`)",
-    "- Human Approval Gate confirmed before branch creation & PR submission",
-  ].join("\n");
+  return (
+    [
+      "## Flag Offline Shield — Offline Defaults Sync & Fallback Hardening",
+      "",
+      "### Audit Impact Summary (`check-drift.mjs`)",
+      `- **Live Flags Scanned:** ${audit.summary.liveFlags}`,
+      `- **Drift Items Found:** ${audit.summary.drifted}`,
+      `- **Unprotected SDK Inits:** ${audit.summary.unprotectedInits}`,
+      `- **Unprotected Call Sites:** ${audit.summary.unprotectedCalls}`,
+      tokenLine,
+      "",
+      "### Outage Verification (`verify-outage.mjs`)",
+      `- **Result:** \`passed: ${outage.passed}\` (${outage.flagCount} flags checked in \`${outage.snapshotPath}\`)`,
+      `- **Positive Control (local mock SDK server):** \`sdkSource: ${outage.positiveControl.sdkSource}\` (${outage.positiveControl.httpRequests} HTTP request)`,
+      `- **Unprotected Outage (\`${outage.unprotectedOutage.apiUrl}\`):** \`sdkSource: ${outage.unprotectedOutage.sdkSource}\`, error: \`${outage.unprotectedOutage.networkError}\``,
+      `- **Shielded Outage (\`${outage.shieldedOutage.apiUrl}\`):** \`sdkSource: ${outage.shieldedOutage.sdkSource}\`, \`${outage.shieldedOutage.flagsVerified}/${outage.flagCount}\` baked flags verified`,
+      "- Human Approval Gate confirmed before branch creation & PR submission",
+    ].join("\n") + "\n"
+  );
 }
 
 function main() {
   const audit = runAudit();
+  const outage = runOutageCheck();
   const benchmark = loadBenchmark();
   const prTitle =
     "chore(flags): sync offline defaults & harden Flagsmith fallbacks";
-  const prBody = buildPrBody(audit, benchmark);
-  const ghAvailable = hasGhCli();
+  const prBody = buildPrBody(audit, outage, benchmark);
+  const ghBin = resolveGhBinary();
 
   console.log(`=== Flag Offline Shield PR Workflow (${mode}) ===`);
   console.log(`Branch:    ${branchName}`);
-  console.log(`gh CLI:    ${ghAvailable ? "INSTALLED" : "NOT INSTALLED (install via winget install --id GitHub.cli)"}`);
+  console.log(
+    `gh CLI:    ${ghBin ? `INSTALLED (${ghBin})` : "NOT INSTALLED (install via winget install --id GitHub.cli)"}`
+  );
   console.log(`Title:     ${prTitle}`);
   console.log("\n--- PR Body Preview ---");
   console.log(prBody);
@@ -96,24 +134,41 @@ function main() {
   if (!isApproved) {
     console.log("DRY-RUN COMPLETE: No git branch, commit, or GitHub PR was created.");
     console.log("Re-run with `--approve` after human review to execute:");
-    console.log(`  node scripts/open-shield-pr.mjs --approve`);
+    console.log("  node scripts/open-shield-pr.mjs --approve");
     process.exit(0);
   }
 
-  if (!ghAvailable) {
+  if (!ghBin) {
     console.error(
       "ERROR: GitHub CLI (`gh`) is required for --approve execution. Run `winget install --id GitHub.cli && gh auth login`."
     );
     process.exit(1);
   }
 
-  execFileSync("git", ["checkout", "-B", branchName], { stdio: "inherit" });
-  execFileSync("git", ["add", "public/flags.json"], { stdio: "inherit" });
-  execFileSync("git", ["commit", "-m", prTitle], { stdio: "inherit" });
-  execFileSync("git", ["push", "-u", "origin", branchName], { stdio: "inherit" });
-  execFileSync("gh", ["pr", "create", "--title", prTitle, "--body", prBody], {
-    stdio: "inherit",
-  });
+  const bodyFile = path.join(
+    os.tmpdir(),
+    `flag-offline-shield-pr-${process.pid}.md`
+  );
+  fs.writeFileSync(bodyFile, prBody, "utf8");
+
+  try {
+    execFileSync("git", ["checkout", "-B", branchName], { stdio: "inherit" });
+    execFileSync("git", ["add", "public/flags.json"], { stdio: "inherit" });
+    execFileSync("git", ["commit", "-m", prTitle], { stdio: "inherit" });
+    execFileSync("git", ["push", "-u", "origin", branchName], { stdio: "inherit" });
+    execFileSync(
+      ghBin,
+      ["pr", "create", "--title", prTitle, "--body-file", bodyFile],
+      { stdio: "inherit" }
+    );
+  } finally {
+    fs.rmSync(bodyFile, { force: true });
+  }
 }
 
-main();
+try {
+  main();
+} catch (err) {
+  console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
+  process.exit(1);
+}

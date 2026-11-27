@@ -17,3 +17,7 @@ Thumbs.db
 
 # Coverage & test artifacts
 coverage/
+
+# TypeScript incremental build info
+*.tsbuildinfo
+tsconfig.tsbuildinfo

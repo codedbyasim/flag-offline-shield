@@ -46,8 +46,11 @@ jobs:
           npm run typecheck
           npm run lint
 
-      - name: Verify Outage Resilience (Mock Server Control + Unreachable Endpoint)
-        run: npm test
+      - name: Run Automated Test Suite & Standalone Outage Check
+        run: |
+          npm test
+          node skills/flag-offline-shield/scripts/verify-outage.mjs --snapshot ./public/flags.json > outage-report.json
+          cat outage-report.json
 
       - name: Run Low-Token Drift & Fallback Audit (--json --jq)
         id: drift
@@ -72,8 +75,12 @@ jobs:
           {
             echo "## Flag Offline Shield — CI Audit Summary"
             echo ""
-            echo "- **Outage Resilience Test (`http://127.0.0.1:1/api/v1/`):** PASSED"
-            echo "- **Drift Audit Output:**"
+            echo "### Standalone Outage Verification (\`verify-outage.mjs\`)"
+            echo '```json'
+            cat outage-report.json
+            echo '```'
+            echo ""
+            echo "### Compact AST Drift Audit (\`check-drift.mjs\`)"
             echo '```json'
             cat drift-report.json
             echo '```'
@@ -101,27 +108,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Bake fresh offline defaults (flagsmith eval --js)
+      - name: Bake validated offline defaults & verify outage resilience
         env:
           FLAGSMITH_API_KEY: ${{ secrets.FLAGSMITH_API_KEY }}
           FLAGSMITH_SDK_API_URL: ${{ vars.FLAGSMITH_SDK_API_URL }}
         run: |
-          EXTRA_ARGS=()
-          if [ -n "${FLAGSMITH_SDK_API_URL:-}" ]; then
-            EXTRA_ARGS+=(--sdk-api-url "$FLAGSMITH_SDK_API_URL")
-          fi
-          flagsmith eval --js "${EXTRA_ARGS[@]}" > public/flags.json.tmp
-          node -e '
-            const fs = require("node:fs");
-            const raw = fs.readFileSync("public/flags.json.tmp", "utf8").trim();
-            if (!raw) { console.error("Empty stdout from flagsmith eval --js"); process.exit(1); }
-            const parsed = JSON.parse(raw);
-            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !parsed.flags || typeof parsed.flags !== "object" || Array.isArray(parsed.flags)) {
-              console.error("Invalid snapshot JSON from flagsmith eval --js");
-              process.exit(1);
-            }
-          '
-          mv public/flags.json.tmp public/flags.json
+          node skills/flag-offline-shield/scripts/bake-snapshot.mjs --out ./public/flags.json
+          node skills/flag-offline-shield/scripts/verify-outage.mjs --snapshot ./public/flags.json > outage-report.json
           npm test
 
       - name: Open Human-Approved Pull Request
@@ -138,8 +131,28 @@ jobs:
           git add public/flags.json
           git commit -m "chore(flags): sync Flagsmith offline defaults"
           git push --force origin chore/flag-offline-shield-sync
-          gh pr create \
-            --title "chore(flags): sync offline defaults & verify outage resilience" \
-            --body "Automated via **Flag Offline Shield** after explicit human \`workflow_dispatch\` approval.\n\n- Baked fresh \`public/flags.json\` via \`flagsmith eval --js\`\n- Verified zero-crash outage resilience against \`http://127.0.0.1:1/api/v1/\`" \
-            --base main \
-            --head chore/flag-offline-shield-sync || true
+
+          {
+            echo "## Flag Offline Shield — Offline Snapshot Sync"
+            echo ""
+            echo "Automated after explicit human \`workflow_dispatch\` approval (\`open_pr: true\`)."
+            echo ""
+            echo "### Changes"
+            echo "- Baked validated \`public/flags.json\` via \`skills/flag-offline-shield/scripts/bake-snapshot.mjs\`"
+            echo ""
+            echo "### Outage Verification (\`verify-outage.mjs\`)"
+            echo '```json'
+            cat outage-report.json
+            echo '```'
+          } > pr-body.md
+
+          EXISTING_PR=$(gh pr list --head chore/flag-offline-shield-sync --state open --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING_PR" ]; then
+            gh pr edit "$EXISTING_PR" --body-file pr-body.md
+          else
+            gh pr create \
+              --title "chore(flags): sync offline defaults & verify outage resilience" \
+              --body-file pr-body.md \
+              --base main \
+              --head chore/flag-offline-shield-sync
+          fi

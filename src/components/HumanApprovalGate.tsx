@@ -51,19 +51,28 @@ export function HumanApprovalGate({
       });
       const data = (await res.json()) as {
         ok?: boolean;
+        wroteFile?: boolean;
         flagCount?: number;
         syncedAt?: string;
+        message?: string;
         error?: string;
       };
       if (!res.ok || !data.ok) {
         throw new Error(data.error || "Sync failed");
       }
-      setSyncMessage(
-        `Approved & baked ${data.flagCount ?? 0} flags into public/flags.json at ${new Date(
-          data.syncedAt ?? Date.now()
-        ).toLocaleTimeString()}`
-      );
-      await onSnapshotSynced();
+      if (data.wroteFile === false) {
+        setSyncMessage(
+          data.message ||
+            `Previewed ${data.flagCount ?? 0} fixture flags (read-only; public/flags.json was not modified).`
+        );
+      } else {
+        setSyncMessage(
+          `Approved & baked ${data.flagCount ?? 0} flags into public/flags.json at ${new Date(
+            data.syncedAt ?? Date.now()
+          ).toLocaleTimeString()}`
+        );
+        await onSnapshotSynced();
+      }
     } catch (err) {
       setSyncError(
         err instanceof Error ? err.message : "Failed to sync snapshot"

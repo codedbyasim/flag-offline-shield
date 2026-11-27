@@ -18,7 +18,82 @@ function resolveSdkApiEndpoint(env: NodeJS.ProcessEnv): string {
   return "https://edge.api.flagsmith.com/api/v1/";
 }
 
+function getExpectedOrigin(request: NextRequest): string | null {
+  const host = request.headers.get("host");
+  if (host) {
+    const proto =
+      request.headers.get("x-forwarded-proto") ||
+      request.nextUrl.protocol.replace(/:$/, "") ||
+      "http";
+    return `${proto}://${host}`.toLowerCase();
+  }
+  return request.nextUrl.origin ? request.nextUrl.origin.toLowerCase() : null;
+}
+
+function checkSameOrigin(request: NextRequest): string | null {
+  const secFetchSite = request.headers.get("sec-fetch-site")?.toLowerCase();
+  if (secFetchSite && secFetchSite !== "same-origin" && secFetchSite !== "none") {
+    return `Cross-site request rejected (Sec-Fetch-Site: ${secFetchSite}).`;
+  }
+
+  const expectedOrigin = getExpectedOrigin(request);
+  const originHeader = request.headers.get("origin");
+  if (originHeader) {
+    try {
+      const parsedOrigin = new URL(originHeader).origin.toLowerCase();
+      if (!expectedOrigin || parsedOrigin !== expectedOrigin) {
+        return `Cross-origin request rejected (Origin: ${originHeader}).`;
+      }
+    } catch {
+      return `Invalid Origin header rejected (${originHeader}).`;
+    }
+  } else {
+    const refererHeader = request.headers.get("referer");
+    if (refererHeader) {
+      try {
+        const parsedReferer = new URL(refererHeader).origin.toLowerCase();
+        if (!expectedOrigin || parsedReferer !== expectedOrigin) {
+          return `Cross-origin Referer rejected (${refererHeader}).`;
+        }
+      } catch {
+        return `Invalid Referer header rejected (${refererHeader}).`;
+      }
+    }
+  }
+
+  return null;
+}
+
 export async function POST(request: NextRequest) {
+  // 1. Disabled unless explicit local-dev env var is set (never allowed in production)
+  if (
+    process.env.NODE_ENV === "production" ||
+    process.env.ALLOW_LOCAL_SNAPSHOT_SYNC !== "true"
+  ) {
+    return NextResponse.json(
+      {
+        error:
+          "Snapshot sync API is disabled. Set ALLOW_LOCAL_SNAPSHOT_SYNC=true in local development (.env.local) to enable it.",
+      },
+      { status: 403 }
+    );
+  }
+
+  // 2. Reject cross-origin requests
+  const originError = checkSameOrigin(request);
+  if (originError) {
+    return NextResponse.json({ error: originError }, { status: 403 });
+  }
+
+  // 3. Reject non-JSON requests
+  const contentType = request.headers.get("content-type") ?? "";
+  if (!/^application\/json\b/i.test(contentType.trim())) {
+    return NextResponse.json(
+      { error: "Content-Type must be application/json." },
+      { status: 415 }
+    );
+  }
+
   let body: { approved?: boolean; mode?: "live" | "fixture" };
   try {
     body = (await request.json()) as {
@@ -32,7 +107,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // Mandatory Human-in-the-Loop Gate
+  // 4. Mandatory Human-in-the-Loop Gate
   if (body.approved !== true) {
     return NextResponse.json(
       {
@@ -48,6 +123,7 @@ export async function POST(request: NextRequest) {
   const mode = body.mode ?? "live";
 
   try {
+    // 5. Fixture mode is strictly read-only — NEVER writes public/flags.json
     if (mode === "fixture") {
       const fixturePath = path.join(
         rootDir,
@@ -63,48 +139,47 @@ export async function POST(request: NextRequest) {
         throw new Error("Fixture file does not contain a JSON array.");
       }
 
-      const baked: Record<
+      const previewFlags: Record<
         string,
-        { id: number; enabled: boolean; value: unknown }
+        { enabled: boolean; value: unknown }
       > = {};
-      fixtureFlags.forEach((f, idx) => {
-        baked[f.name] = {
-          id: 2000 + idx,
+      fixtureFlags.forEach((f) => {
+        previewFlags[f.name] = {
           enabled: Boolean(f.enabled),
           value: f.value ?? null,
         };
       });
 
-      const snapshotObj = {
+      const previewSnapshot = {
         api: resolveSdkApiEndpoint(process.env),
-        environmentID:
-          process.env.NEXT_PUBLIC_FLAGSMITH_ENVIRONMENT_KEY ||
-          "Tzr9T82NVBStFsWXsDjo3k",
-        flags: baked,
+        flags: previewFlags,
       };
-      writeSnapshotAtomically(snapshotPath, snapshotObj);
 
       return NextResponse.json({
         ok: true,
         mode: "fixture",
+        wroteFile: false,
         syncedAt: new Date().toISOString(),
-        flagCount: Object.keys(baked).length,
+        flagCount: Object.keys(previewFlags).length,
         snapshotPath: "public/flags.json",
-        command: "flagsmith eval --js > public/flags.json",
+        message:
+          "Fixture mode is read-only and never writes public/flags.json. Switch to Live CLI mode to bake real Flagsmith defaults.",
+        previewSnapshot,
       });
     }
 
-    // Live Flagsmith CLI bake (`flagsmith eval --js`, uses --sdk-api-url when FLAGSMITH_SDK_API_URL is set)
+    // Live Flagsmith CLI bake (`flagsmith eval --js` with --sdk-api-url when configured)
     const parsed = runFlagsmithEvalJs({ cwd: rootDir, env: { ...process.env } });
     writeSnapshotAtomically(snapshotPath, parsed);
 
     return NextResponse.json({
       ok: true,
       mode: "live",
+      wroteFile: true,
       syncedAt: new Date().toISOString(),
       flagCount: Object.keys(parsed.flags).length,
       snapshotPath: "public/flags.json",
-      command: "flagsmith eval --js > public/flags.json",
+      command: "node skills/flag-offline-shield/scripts/bake-snapshot.mjs --out ./public/flags.json",
     });
   } catch (err) {
     const message =

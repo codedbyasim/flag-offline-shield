@@ -1,52 +1,49 @@
-# Flag Offline Shield — 2–3 Minute Demo Video Script & Checklist
+# Flag Offline Shield — 2:30 Demo Video Script
 
 **Target Length:** 2:30 (150 seconds)  
-**Tracks Highlighted:** Track 04 (Flagsmith Agent Skills) & Track 02 (AI Agents & Feature Flags)
+**Tracks:** Primary — Track 04 (Flagsmith Agent Skills) · Secondary — Track 02 (AI Agents & Feature Flags)
 
 ---
 
 ## Pre-Recording Checklist
-- [ ] Run `npm run dev` and open `http://localhost:3000` in a clean browser window (1280×720 or 1920×1080, dark mode).
-- [ ] Open a second terminal tab ready with:
-  - `npm run audit:flags`
-  - `npm test`
-  - `npm run pr:dry-run`
-- [ ] Verify `public/flags.json` and `docs/token-benchmark.json` are present.
-- [ ] Close any tabs containing `.env.local` or API keys so no secrets appear on camera!
+- [ ] Have your coding agent open inside the companion sample app (`flag-offline-shield-sample-app`, reset to `main` or on a fresh demo branch) with `.agents/skills/flag-offline-shield/` installed and live Flagsmith authenticated (`flagsmith auth status`).
+- [ ] Have the Control Room running in a second browser window (`npm run dev` -> `http://localhost:3000`, `ALLOW_LOCAL_SNAPSHOT_SYNC=true` in `.env.local` if demonstrating local live sync).
+- [ ] Keep `.env.local` and any API keys closed and off-screen!
+- [ ] Pre-open the real GitHub PR (`https://github.com/codedbyasim/flag-offline-shield-sample-app/pull/1`) and green GitHub Actions workflow run in browser tabs.
 
 ---
 
 ## Shot-by-Shot Script
 
-### 0:00 – 0:25 | The Problem (Hook)
-- **Visual:** Show the Flag Offline Shield Control Room (`http://localhost:3000`) with `FLAGSMITH API: ONLINE` green pill.
+### 0:00 – 0:20 | The Problem (Hook)
+- **Visual:** Show `src/checkout.ts` and stale `public/flags.json` in `flag-offline-shield-sample-app`.
 - **Narration:**  
-  *"Feature flags make rollouts safe—until the Flagsmith API or a user's network drops and nobody verified offline fallbacks. Naive AI agents also burn thousands of tokens dumping raw Flagsmith JSON. I built **Flag Offline Shield**: an official-standard Flagsmith Agent Skill and interactive resilience control room."*
+  *"Feature flags make rollouts safer—until the Flagsmith API or a user's network drops and nobody wired `defaultFlags`, kept `public/flags.json` in sync, or tested the outage path. I built **Flag Offline Shield**: a portable Flagsmith Agent Skill with a TypeScript AST scanner, two human approval gates, and a standalone outage verifier."*
 
-### 0:25 – 1:00 | Live Outage Kill-Switch (Before vs. After)
-- **Visual:** Click **"Simulate Flagsmith API Outage"** toggle in the Top Control Bar.
-  - Status pill turns pulsing red: `FLAGSMITH API: SIMULATED OUTAGE`.
-  - Active endpoint switches to `http://127.0.0.1:1/api/v1/`.
-  - **Left Card (Unprotected App)** immediately crashes inside its React Error Boundary (`TypeError — Checkout Banner Crashed`).
-  - **Right Card (Shielded App)** displays amber `"Serving Baked Offline Defaults"` pill and keeps the Checkout Promo Banner 100% functional with zero crashes.
-- **Narration:**  
-  *"This isn't a mock state—toggling Outage genuinely routes both real Flagsmith SDK instances to an unreachable localhost endpoint. Without `defaultFlags`, the unprotected checkout crashes. With Flag Offline Shield's baked `public/flags.json`, the shielded app fails over seamlessly with zero downtime."*
+### 0:20 – 1:15 | Live Agent Skill Run on a Separate Sample App (Track 04 Core)
+- **Visual:** Inside your coding agent on `flag-offline-shield-sample-app`, invoke the copied `.agents/skills/flag-offline-shield` skill against live Flagsmith:
+  1. Agent runs `bash .agents/skills/flag-offline-shield/scripts/audit-flags.sh` (`flagsmith flag list --json --jq '[.[] | {name: .feature, enabled, value}]'`) — show the compact 184-byte JSON output for the 3 live flags.
+  2. Agent runs `node .agents/skills/flag-offline-shield/scripts/check-drift.mjs --src ./src --snapshot ./public/flags.json` — highlight:
+     - Compact output (`summary` + ONLY problem rows, zero duplicated arrays)
+     - Detects `4` snapshot drift items (`DRIFTED`, `MISSING_IN_SNAPSHOT`, `STALE_IN_SNAPSHOT`)
+     - Detects `1` unprotected `createFlagsmithInstance().init()` and `4` unprotected Flagsmith calls (including `{ skipAnalytics: true }` not fooled as a fallback), while ignoring unrelated `cart.getValue("currency")`!
+  3. Agent prints the **Impact Table** and STOPS at **Human Approval Gate #1**.
+  4. Approve in chat -> agent branches (`chore/flag-offline-shield-sync`), runs `scripts/bake-snapshot.mjs` (validates `flagsmith eval --js` before atomic write), patches `src/checkout.ts` with `defaultFlags` from `public/flags.json` + neutral inline fallbacks (`?? false`, `?? ""`, `?? 0`).
+  5. Agent runs bundled standalone `scripts/verify-outage.mjs --snapshot ./public/flags.json` (no Vitest needed): show `passed: true`, local mock HTTP server positive control (`sdkSource: "SERVER"`), unprotected outage (`sdkSource: "NONE"`, real `fetch failed`), and shielded outage (`sdkSource: "DEFAULT_FLAGS"`, `3/3` flags verified).
+  6. Agent re-runs `check-drift.mjs` (`drifted: 0`, `unprotectedInits: 0`, `unprotectedCalls: 0`), displays `git diff`, and STOPS at **Human Approval Gate #2**.
+  7. Approve in chat -> agent commits, pushes, and opens the real PR (`https://github.com/codedbyasim/flag-offline-shield-sample-app/pull/1`).
 
-### 1:00 – 1:35 | Live Drift Diff & Human Approval Gate (Track 02)
-- **Visual:** Scroll to **Live Drift Diff Viewer** → click **Demo Fixture** (or **Live CLI**) → click **"Run Low-Token CLI Audit"**. Show `DRIFTED`, `IN SYNC`, `MISSING`, and `STALE LOCAL` badges.
-- **Visual:** Pan to **Human-in-the-Loop Approval Gate**. Show detected unprotected call sites (`file:line`), click **"Preview `gh pr create` Command"**, then click **"Approve & Sync Snapshot"**.
-- **Narration:**  
-  *"Under the hood, our skill runs `check-drift.mjs` using Flagsmith's CLI `--json --jq` filter. Crucially, the agent never silently edits code or opens a PR—it pauses at a mandatory Human Approval Gate showing exact unprotected call sites and drift before baking `public/flags.json`."*
+### 1:15 – 2:00 | Interactive Control Room & Honest Measurements (Track 02 + Track 04)
+- **Visual:** Switch to `http://localhost:3000`:
+  1. Show both cards rendering the exact same `CheckoutPromoView` component with `SDK: SERVER` badges while online.
+  2. Toggle **"Simulate Flagsmith API Outage"** -> endpoint switches to `http://127.0.0.1:1/api/v1/`:
+     - **Left card (no `defaultFlags`):** badge updates from real SDK state to `SDK: NONE (FAILED)` with the real network error and unavailable flags.
+     - **Right card (hydrated `defaultFlags` from `public/flags.json`):** badge updates from real SDK state to `SDK: DEFAULT_FLAGS` and continues serving `FLASH20`, `20%`, and `AI Checkout Assistant` from the baked snapshot.
+  3. Scroll to **Measured Payload & Token Estimates** card: highlight real measured numbers (`828 B -> 184 B` for 3 live flags, `77.8%` byte reduction, plus full demo run breakdown totaling `15,176 B` / `~3,794` estimated tokens using `bytes/4`).
 
-### 1:35 – 2:05 | Token Efficiency Benchmark (Track 04)
-- **Visual:** Highlight the **Token Efficiency Benchmark Card** (`94.8% Tokens Saved`, `3,252` → `169` tokens) and click **Copy** on the exact `--json --jq` CLI command.
+### 2:00 – 2:30 | Automated Tests & Green GitHub Actions CI
+- **Visual:** Switch briefly to terminal and GitHub:
+  1. Run `npm test` showing all Vitest suites passing (`outage-resilience`, `drift-scanner` 6 AST fixtures + self-scan, `cli-integration` exit-0 failure guards, `skill-portability`, `sync-snapshot-safety`).
+  2. Show the green GitHub Actions run (`Flagsmith/setup-cli@v1`) and the opened sample-app PR.
 - **Narration:**  
-  *"For Track 04 token efficiency, our automated benchmark proves that projecting only `{name, enabled, value}` via `--json --jq` cuts payload size by **94.8%**—from 3,252 tokens down to just 169 tokens."*
-
-### 2:05 – 2:30 | Automated Outage Tests, CI/CD & Official Skill Portability
-- **Visual:** Switch briefly to terminal and run:
-  1. `npm test` (real `flagsmith/isomorphic` mock server positive control + dead endpoint outage tests + CLI integration tests)
-  2. `npm run pr:dry-run` (shows human-gated PR body preview)
-  3. Briefly show `skills/flag-offline-shield/SKILL.md` and `.github/workflows/flag-offline-shield.yml` (`Flagsmith/setup-cli@v1`).
-- **Narration:**  
-  *"Every PR is guarded by Vitest outage resilience tests and a GitHub Action powered by `Flagsmith/setup-cli@v1`. And `skills/flag-offline-shield/` is 100% self-contained—ready to merge straight into the official Flagsmith skills repository. Thanks for watching!"*
+  *"Every claim is backed by real CLI queries, real `flagsmith/isomorphic` network tests with a local positive control, and a green CI pipeline. Copy `skills/flag-offline-shield/` into any JS/TS repo to harden your Flagsmith flags in minutes. Thanks for watching!"*
