@@ -1,0 +1,131 @@
+name: Flag Offline Shield — Audit & Outage Resilience CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # Daily offline snapshot drift check at 06:00 UTC
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+    inputs:
+      open_pr:
+        description: "Human Approval Gate: Open a PR syncing public/flags.json if drift is detected?"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  offline-shield-audit:
+    name: Outage Resilience & Low-Token Drift Audit
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Setup Flagsmith CLI
+        uses: Flagsmith/setup-cli@v1
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify TypeScript & ESLint
+        run: |
+          npm run typecheck
+          npm run lint
+
+      - name: Verify Outage Resilience (Unreachable API Endpoint)
+        env:
+          FLAGSMITH_API_URL: http://127.0.0.1:1/api/v1/
+        run: npm test
+
+      - name: Run Low-Token Drift & Fallback Audit (--json --jq)
+        id: drift
+        env:
+          FLAGSMITH_API_KEY: ${{ secrets.FLAGSMITH_API_KEY }}
+          FLAGSMITH_API_URL: ${{ vars.FLAGSMITH_API_URL }}
+        run: |
+          if [ -n "$FLAGSMITH_API_KEY" ]; then
+            node skills/flag-offline-shield/scripts/check-drift.mjs --src ./src --snapshot ./public/flags.json > drift-report.json
+          else
+            echo "FLAGSMITH_API_KEY secret not set; running deterministic fixture audit."
+            node skills/flag-offline-shield/scripts/check-drift.mjs \
+              --src ./fixtures/sample-app/src \
+              --snapshot ./fixtures/sample-app/public/flags.json \
+              --live-file ./fixtures/sample-app/live-flags.fixture.json > drift-report.json
+          fi
+          cat drift-report.json
+
+      - name: Publish Step Summary
+        run: |
+          {
+            echo "## Flag Offline Shield — CI Audit Summary"
+            echo ""
+            echo "- **Outage Resilience Test (`http://127.0.0.1:1/api/v1/`):** PASSED"
+            echo "- **Drift Audit Output:**"
+            echo '```json'
+            cat drift-report.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  sync-offline-defaults-pr:
+    name: Human-Approved Offline Snapshot Sync PR
+    needs: offline-shield-audit
+    if: github.event_name == 'workflow_dispatch' && inputs.open_pr == true
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Setup Flagsmith CLI
+        uses: Flagsmith/setup-cli@v1
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Bake fresh offline defaults (flagsmith eval --js)
+        env:
+          FLAGSMITH_API_KEY: ${{ secrets.FLAGSMITH_API_KEY }}
+          FLAGSMITH_API_URL: ${{ vars.FLAGSMITH_API_URL }}
+        run: |
+          flagsmith eval --js > public/flags.json
+          FLAGSMITH_API_URL=http://127.0.0.1:1/api/v1/ npm test
+
+      - name: Open Human-Approved Pull Request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if git diff --quiet public/flags.json; then
+            echo "public/flags.json is already in sync. No PR needed."
+            exit 0
+          fi
+          git config user.name "flag-offline-shield[bot]"
+          git config user.email "flag-offline-shield[bot]@users.noreply.github.com"
+          git checkout -B chore/flag-offline-shield-sync
+          git add public/flags.json
+          git commit -m "chore(flags): sync Flagsmith offline defaults"
+          git push --force origin chore/flag-offline-shield-sync
+          gh pr create \
+            --title "chore(flags): sync offline defaults & verify outage resilience" \
+            --body "Automated via **Flag Offline Shield** after explicit human \`workflow_dispatch\` approval.\n\n- Baked fresh \`public/flags.json\` via \`flagsmith eval --js\`\n- Verified zero-crash outage resilience against \`http://127.0.0.1:1/api/v1/\`" \
+            --base main \
+            --head chore/flag-offline-shield-sync || true

@@ -1,0 +1,12 @@
+{
+  "status": "verified",
+  "generatedAt": "2026-11-27T19:53:28.791Z",
+  "measurementSource": "authentic-flagsmith-v2-schema-10-flags (live project has 0 flags)",
+  "flagCount": 10,
+  "unfilteredBytes": 13006,
+  "filteredBytes": 673,
+  "unfilteredTokens": 3252,
+  "filteredTokens": 169,
+  "savingsPercent": 94.8,
+  "cliCommand": "flagsmith flag list --json --jq '[.[] | {name: .feature.name, enabled: .enabled, value: .feature_state_value}]'"
+}

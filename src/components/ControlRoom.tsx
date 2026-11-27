@@ -1,0 +1,103 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import type {
+  AuditReport,
+  OfflineSnapshot,
+  TokenBenchmarkData,
+} from "@/lib/types";
+import { TopControlBar } from "./TopControlBar";
+import { SplitComparisonHero } from "./SplitComparisonHero";
+import { DriftDiffViewer } from "./DriftDiffViewer";
+import { HumanApprovalGate } from "./HumanApprovalGate";
+import { TokenBenchmarkCard } from "./TokenBenchmarkCard";
+
+interface ControlRoomProps {
+  initialSnapshot: OfflineSnapshot;
+  initialBenchmark: TokenBenchmarkData;
+}
+
+export function ControlRoom({
+  initialSnapshot,
+  initialBenchmark,
+}: ControlRoomProps) {
+  const [simulateOutage, setSimulateOutage] = useState(false);
+  const [auditMode, setAuditMode] = useState<"live" | "fixture">("live");
+  const [auditReport, setAuditReport] = useState<AuditReport | null>(null);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [snapshot, setSnapshot] = useState<OfflineSnapshot>(initialSnapshot);
+  const [benchmark] = useState<TokenBenchmarkData>(initialBenchmark);
+
+  const runAudit = useCallback(async (mode: "live" | "fixture") => {
+    setAuditLoading(true);
+    try {
+      const res = await fetch(`/api/audit?mode=${mode}`, {
+        cache: "no-store",
+      });
+      if (res.ok) {
+        const data = (await res.json()) as AuditReport;
+        setAuditReport(data);
+      }
+    } finally {
+      setAuditLoading(false);
+    }
+  }, []);
+
+  const refreshSnapshot = useCallback(async () => {
+    try {
+      const res = await fetch(`/flags.json?t=${Date.now()}`, {
+        cache: "no-store",
+      });
+      if (res.ok) {
+        const parsed = (await res.json()) as OfflineSnapshot;
+        if (parsed && parsed.flags) {
+          setSnapshot(parsed);
+        }
+      }
+    } catch {
+      // Keep existing snapshot in memory if fetch fails
+    }
+  }, []);
+
+  useEffect(() => {
+    void runAudit(auditMode);
+  }, [auditMode, runAudit]);
+
+  const handleSnapshotSynced = useCallback(async () => {
+    await refreshSnapshot();
+    await runAudit(auditMode);
+  }, [auditMode, refreshSnapshot, runAudit]);
+
+  return (
+    <div className="min-h-screen bg-[#0B0F19]">
+      <TopControlBar
+        simulateOutage={simulateOutage}
+        onToggleOutage={setSimulateOutage}
+      />
+
+      <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 lg:py-8">
+        <SplitComparisonHero
+          simulateOutage={simulateOutage}
+          offlineFlags={snapshot.flags}
+        />
+
+        <DriftDiffViewer
+          report={auditReport}
+          loading={auditLoading}
+          auditMode={auditMode}
+          onChangeMode={setAuditMode}
+          onRunAudit={() => void runAudit(auditMode)}
+        />
+
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <HumanApprovalGate
+            report={auditReport}
+            auditMode={auditMode}
+            onSnapshotSynced={handleSnapshotSynced}
+          />
+          <TokenBenchmarkCard benchmark={benchmark} />
+        </div>
+      </main>
+    </div>
+  );
+}

@@ -1,0 +1,21 @@
+{
+  "api": "https://edge.api.flagsmith.com/api/v1/",
+  "environmentID": "fixture-env-key",
+  "flags": {
+    "checkout_promo_banner": {
+      "id": 101,
+      "enabled": false,
+      "value": "SAVE10"
+    },
+    "dark_mode_v2": {
+      "id": 102,
+      "enabled": true,
+      "value": "slate"
+    },
+    "legacy_banner": {
+      "id": 103,
+      "enabled": true,
+      "value": null
+    }
+  }
+}

@@ -1,0 +1,17 @@
+[
+  {
+    "name": "checkout_promo_banner",
+    "enabled": true,
+    "value": "SAVE25"
+  },
+  {
+    "name": "dark_mode_v2",
+    "enabled": true,
+    "value": "slate"
+  },
+  {
+    "name": "ai_checkout_assistant",
+    "enabled": true,
+    "value": "v2"
+  }
+]
