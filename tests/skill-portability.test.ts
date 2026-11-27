@@ -1,0 +1,137 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+const ROOT_DIR = process.cwd();
+const SKILL_SRC_DIR = path.join(ROOT_DIR, "skills", "flag-offline-shield");
+
+describe("Portable skill folder verification (copied into a separate repo)", () => {
+  let isolatedRepoDir: string;
+  let copiedSkillDir: string;
+
+  beforeAll(() => {
+    isolatedRepoDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "flag-offline-shield-portable-")
+    );
+    copiedSkillDir = path.join(
+      isolatedRepoDir,
+      ".agents",
+      "skills",
+      "flag-offline-shield"
+    );
+
+    // Copy ONLY skills/flag-offline-shield into the isolated repo
+    fs.cpSync(SKILL_SRC_DIR, copiedSkillDir, { recursive: true });
+
+    // Create minimal target repo structure + symlink node_modules (for typescript & flagsmith/isomorphic)
+    fs.writeFileSync(
+      path.join(isolatedRepoDir, "package.json"),
+      JSON.stringify({ name: "isolated-target-app", version: "1.0.0" }, null, 2),
+      "utf8"
+    );
+    fs.symlinkSync(
+      path.join(ROOT_DIR, "node_modules"),
+      path.join(isolatedRepoDir, "node_modules"),
+      process.platform === "win32" ? "junction" : "dir"
+    );
+
+    fs.mkdirSync(path.join(isolatedRepoDir, "src"), { recursive: true });
+    fs.mkdirSync(path.join(isolatedRepoDir, "public"), { recursive: true });
+
+    fs.writeFileSync(
+      path.join(isolatedRepoDir, "src", "app.ts"),
+      `import { createFlagsmithInstance } from "flagsmith/isomorphic";
+export async function boot() {
+  const client = createFlagsmithInstance();
+  await client.init({ environmentID: "env-key", api: "https://edge.api.flagsmith.com/api/v1/" });
+  return client.getValue("checkout_promo_banner");
+}
+`,
+      "utf8"
+    );
+
+    fs.writeFileSync(
+      path.join(isolatedRepoDir, "public", "flags.json"),
+      JSON.stringify(
+        {
+          api: "https://edge.api.flagsmith.com/api/v1/",
+          flags: {
+            checkout_promo_banner: { enabled: true, value: "FLASH20" },
+            promo_discount_pct: { enabled: true, value: 20 },
+          },
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+
+    fs.writeFileSync(
+      path.join(isolatedRepoDir, "live.json"),
+      JSON.stringify([
+        { name: "checkout_promo_banner", enabled: true, value: "FLASH20" },
+        { name: "promo_discount_pct", enabled: true, value: 25 },
+      ]),
+      "utf8"
+    );
+  });
+
+  afterAll(() => {
+    fs.rmSync(isolatedRepoDir, { recursive: true, force: true });
+  });
+
+  it("includes LICENSE and SKILL.md with relative script references and environment document warning", () => {
+    expect(fs.existsSync(path.join(copiedSkillDir, "LICENSE"))).toBe(true);
+    const skillMd = fs.readFileSync(path.join(copiedSkillDir, "SKILL.md"), "utf8");
+
+    expect(skillMd).toContain("scripts/audit-flags.sh");
+    expect(skillMd).toContain("scripts/check-drift.mjs");
+    expect(skillMd).toContain("scripts/bake-snapshot.mjs");
+    expect(skillMd).toContain("scripts/verify-outage.mjs");
+    expect(skillMd).not.toContain("npm run audit:flags");
+    expect(skillMd).not.toContain("npm run benchmark:tokens");
+    expect(skillMd).toMatch(/environment document/i);
+    expect(skillMd).toMatch(/NEVER commit/i);
+    expect(skillMd).toMatch(/Rollback/i);
+  });
+
+  it("runs copied check-drift.mjs and verify-outage.mjs inside the isolated repo with zero dependency on host repo", () => {
+    const driftRes = spawnSync(
+      process.execPath,
+      [
+        path.join(copiedSkillDir, "scripts", "check-drift.mjs"),
+        "--src",
+        "./src",
+        "--snapshot",
+        "./public/flags.json",
+        "--live-file",
+        "./live.json",
+      ],
+      { cwd: isolatedRepoDir, encoding: "utf8" }
+    );
+    expect(driftRes.status).toBe(0);
+    const drift = JSON.parse(driftRes.stdout);
+    expect(drift.summary.drifted).toBe(1);
+    expect(drift.summary.unprotectedInits).toBe(1);
+    expect(drift.summary.unprotectedCalls).toBe(1);
+
+    const outageRes = spawnSync(
+      process.execPath,
+      [
+        path.join(copiedSkillDir, "scripts", "verify-outage.mjs"),
+        "--snapshot",
+        "./public/flags.json",
+      ],
+      { cwd: isolatedRepoDir, encoding: "utf8" }
+    );
+    expect(outageRes.status).toBe(0);
+    const outage = JSON.parse(outageRes.stdout);
+    expect(outage.passed).toBe(true);
+    expect(outage.positiveControl.sdkSource).toBe("SERVER");
+    expect(outage.unprotectedOutage.sdkSource).toBe("NONE");
+    expect(outage.shieldedOutage.sdkSource).toBe("DEFAULT_FLAGS");
+    expect(outage.shieldedOutage.flagsVerified).toBe(2);
+  });
+});
