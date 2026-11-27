@@ -20,6 +20,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 
 function loadTypeScript() {
   const candidates = [
@@ -1207,7 +1208,7 @@ function scanSingleFile(filePath, sourceFile, projectIndex) {
   return { totalInits, totalCalls, unprotectedInits, unprotectedCalls };
 }
 
-function scanCodebase(dir) {
+export function scanCodebase(dir) {
   const filePaths = collectSourceFiles(dir);
   const parsedFiles = filePaths.map((filePath) => {
     const content = fs.readFileSync(filePath, "utf8");
@@ -1295,35 +1296,45 @@ function computeDrift(liveFlags, snapshot) {
   return { inSync, drift };
 }
 
-let liveResult;
-try {
-  liveResult = loadLiveFlags();
-} catch (err) {
-  console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
-  process.exit(1);
+function runCli() {
+  let liveResult;
+  try {
+    liveResult = loadLiveFlags();
+  } catch (err) {
+    console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
+
+  const snapshot = loadSnapshot(snapshotPath);
+  const scan = scanCodebase(srcDir);
+  const { inSync, drift } = computeDrift(liveResult.flags, snapshot);
+
+  const report = {
+    source: liveResult.source,
+    snapshotPath: toPosixRelative(path.resolve(snapshotPath)),
+    snapshotExists: Boolean(snapshot),
+    summary: {
+      liveFlags: liveResult.flags.length,
+      inSync,
+      drifted: drift.length,
+      scannedFiles: scan.scannedFiles,
+      totalInits: scan.totalInits,
+      unprotectedInits: scan.unprotectedInits.length,
+      totalCalls: scan.totalCalls,
+      unprotectedCalls: scan.unprotectedCalls.length,
+    },
+    drift,
+    unprotectedInits: scan.unprotectedInits,
+    unprotectedCalls: scan.unprotectedCalls,
+  };
+
+  console.log(JSON.stringify(report, null, 2));
 }
 
-const snapshot = loadSnapshot(snapshotPath);
-const scan = scanCodebase(srcDir);
-const { inSync, drift } = computeDrift(liveResult.flags, snapshot);
+const isDirectRun =
+  process.argv[1] &&
+  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
 
-const report = {
-  source: liveResult.source,
-  snapshotPath: toPosixRelative(path.resolve(snapshotPath)),
-  snapshotExists: Boolean(snapshot),
-  summary: {
-    liveFlags: liveResult.flags.length,
-    inSync,
-    drifted: drift.length,
-    scannedFiles: scan.scannedFiles,
-    totalInits: scan.totalInits,
-    unprotectedInits: scan.unprotectedInits.length,
-    totalCalls: scan.totalCalls,
-    unprotectedCalls: scan.unprotectedCalls.length,
-  },
-  drift,
-  unprotectedInits: scan.unprotectedInits,
-  unprotectedCalls: scan.unprotectedCalls,
-};
-
-console.log(JSON.stringify(report, null, 2));
+if (isDirectRun) {
+  runCli();
+}

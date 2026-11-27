@@ -46,6 +46,10 @@ const snapshotPath = path.resolve(
   process.cwd(),
   getArg("--snapshot", "./public/flags.json")
 );
+const outageSrcDir = path.resolve(
+  process.cwd(),
+  getArg("--outage-src", path.join("fixtures", "patched-app", "src"))
+);
 
 function buildEnv() {
   const env = { ...process.env };
@@ -295,7 +299,7 @@ function main() {
 
   const verifyOutageOut = runNodeScript(
     path.join(SKILL_DIR, "scripts", "verify-outage.mjs"),
-    ["--snapshot", snapshotPath],
+    ["--src", outageSrcDir, "--snapshot", snapshotPath],
     env,
     "verify-outage.mjs"
   );

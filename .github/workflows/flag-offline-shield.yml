@@ -49,7 +49,7 @@ jobs:
       - name: Run Automated Test Suite & Standalone Outage Check
         run: |
           npm test
-          node skills/flag-offline-shield/scripts/verify-outage.mjs --snapshot ./public/flags.json > outage-report.json
+          node skills/flag-offline-shield/scripts/verify-outage.mjs --src ./fixtures/patched-app/src --snapshot ./public/flags.json > outage-report.json
           cat outage-report.json
 
       - name: Run Low-Token Drift & Fallback Audit (--json --jq)
@@ -114,7 +114,7 @@ jobs:
           FLAGSMITH_SDK_API_URL: ${{ vars.FLAGSMITH_SDK_API_URL }}
         run: |
           node skills/flag-offline-shield/scripts/bake-snapshot.mjs --out ./public/flags.json
-          node skills/flag-offline-shield/scripts/verify-outage.mjs --snapshot ./public/flags.json > outage-report.json
+          node skills/flag-offline-shield/scripts/verify-outage.mjs --src ./fixtures/patched-app/src --snapshot ./public/flags.json > outage-report.json
           npm test
 
       - name: Open Human-Approved Pull Request

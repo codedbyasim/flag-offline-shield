@@ -117,7 +117,27 @@ export async function boot() {
     expect(drift.summary.unprotectedInits).toBe(1);
     expect(drift.summary.unprotectedCalls).toBe(1);
 
-    const outageRes = spawnSync(
+    // 1. Before patching app.ts: verify-outage.mjs MUST fail (unprotected init in --src)
+    const unpatchedOutageRes = spawnSync(
+      process.execPath,
+      [
+        path.join(copiedSkillDir, "scripts", "verify-outage.mjs"),
+        "--src",
+        "./src",
+        "--snapshot",
+        "./public/flags.json",
+      ],
+      { cwd: isolatedRepoDir, encoding: "utf8" }
+    );
+    expect(unpatchedOutageRes.status).not.toBe(0);
+    const unpatchedReport = JSON.parse(unpatchedOutageRes.stdout);
+    expect(unpatchedReport.passed).toBe(false);
+    expect(unpatchedReport.appCodeScan.unprotectedInits).toHaveLength(1);
+    expect(Array.isArray(unpatchedReport.notCovered)).toBe(true);
+    expect(unpatchedReport.notCovered.length).toBeGreaterThan(0);
+
+    // 2. Missing --src MUST fail
+    const missingSrcRes = spawnSync(
       process.execPath,
       [
         path.join(copiedSkillDir, "scripts", "verify-outage.mjs"),
@@ -126,12 +146,47 @@ export async function boot() {
       ],
       { cwd: isolatedRepoDir, encoding: "utf8" }
     );
+    expect(missingSrcRes.status).not.toBe(0);
+    expect(missingSrcRes.stderr).toMatch(/--src.*required/i);
+
+    // 3. Patch app.ts to pass defaultFlags -> verify-outage.mjs MUST pass
+    fs.writeFileSync(
+      path.join(isolatedRepoDir, "src", "app.ts"),
+      `import { createFlagsmithInstance } from "flagsmith/isomorphic";
+import snapshot from "../public/flags.json" with { type: "json" };
+export async function boot() {
+  const client = createFlagsmithInstance();
+  await client.init({
+    environmentID: "env-key",
+    api: "https://edge.api.flagsmith.com/api/v1/",
+    defaultFlags: snapshot.flags,
+  });
+  return client.getValue("checkout_promo_banner") ?? "";
+}
+`,
+      "utf8"
+    );
+
+    const outageRes = spawnSync(
+      process.execPath,
+      [
+        path.join(copiedSkillDir, "scripts", "verify-outage.mjs"),
+        "--src",
+        "./src",
+        "--snapshot",
+        "./public/flags.json",
+      ],
+      { cwd: isolatedRepoDir, encoding: "utf8" }
+    );
     expect(outageRes.status).toBe(0);
     const outage = JSON.parse(outageRes.stdout);
     expect(outage.passed).toBe(true);
+    expect(outage.appCodeScan.unprotectedInits).toHaveLength(0);
     expect(outage.positiveControl.sdkSource).toBe("SERVER");
     expect(outage.unprotectedOutage.sdkSource).toBe("NONE");
     expect(outage.shieldedOutage.sdkSource).toBe("DEFAULT_FLAGS");
     expect(outage.shieldedOutage.flagsVerified).toBe(2);
+    expect(Array.isArray(outage.notCovered)).toBe(true);
+    expect(outage.notCovered.length).toBeGreaterThan(0);
   });
 });

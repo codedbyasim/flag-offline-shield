@@ -197,6 +197,21 @@ describe("Flagsmith CLI integration & exit-0 failure handling", () => {
     srcFixtureDir = path.join(tmpDir, "src");
     fs.mkdirSync(fakeBinDir, { recursive: true });
     fs.mkdirSync(srcFixtureDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(srcFixtureDir, "client.ts"),
+      `import { createFlagsmithInstance } from "flagsmith/isomorphic";
+export async function initClient() {
+  const fsClient = createFlagsmithInstance();
+  await fsClient.init({
+    environmentID: "test",
+    api: "https://edge.api.flagsmith.com/api/v1/",
+    defaultFlags: { checkout_promo_banner: { id: 1, enabled: true, value: "FLASH20" } },
+  });
+  return fsClient;
+}
+`,
+      "utf8"
+    );
 
     const fakeScriptPath = path.join(fakeBinDir, "fake-flagsmith.cjs");
     fs.writeFileSync(fakeScriptPath, FAKE_CLI_JS, "utf8");
@@ -326,6 +341,8 @@ describe("Flagsmith CLI integration & exit-0 failure handling", () => {
         "--out",
         outFile,
         "--src",
+        srcFixtureDir,
+        "--outage-src",
         srcFixtureDir,
         "--snapshot",
         snapshotFile,

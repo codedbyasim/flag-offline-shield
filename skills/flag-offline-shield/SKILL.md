@@ -114,13 +114,11 @@ node "$SKILL_DIR/scripts/bake-snapshot.mjs" --out ./public/flags.json
 ---
 
 ### Step 7: Run Standalone Outage Check & Re-Audit
-1. Run the bundled standalone outage verification script:
+1. Run the bundled standalone outage verification script (requires `--src` and `--snapshot`):
    ```bash
-   node "$SKILL_DIR/scripts/verify-outage.mjs" --snapshot ./public/flags.json
+   node "$SKILL_DIR/scripts/verify-outage.mjs" --src ./src --snapshot ./public/flags.json
    ```
-   Confirm `passed: true`:
-   - Positive control hits a local mock SDK HTTP server (`sdkSource: "SERVER"`) and returns server values.
-   - Unreachable endpoint (`http://127.0.0.1:1/api/v1/`) triggers a real network error (`sdkSource: "NONE"` unprotected vs. `sdkSource: "DEFAULT_FLAGS"` shielded returning every baked flag value).
+   Confirm `passed: true` (`appCodeScan.unprotectedInits` is empty, positive control hits local mock SDK HTTP server with `sdkSource: "SERVER"`, unreachable endpoint triggers a real network error with `sdkSource: "NONE"` unprotected vs. `sdkSource: "DEFAULT_FLAGS"` shielded). Also inspect `notCovered` and run the target app's own outage smoke test if present.
 2. Re-run the AST scanner to confirm zero remaining problems:
    ```bash
    node "$SKILL_DIR/scripts/check-drift.mjs" --src ./src --snapshot ./public/flags.json

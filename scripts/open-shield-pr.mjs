@@ -13,11 +13,17 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 
-const args = new Set(process.argv.slice(2));
+const argv = process.argv.slice(2);
+const args = new Set(argv);
+const getArg = (flag, fallback) => {
+  const idx = argv.indexOf(flag);
+  return idx !== -1 && argv[idx + 1] ? argv[idx + 1] : fallback;
+};
 const isApproved = args.has("--approve");
 const mode = isApproved ? "EXECUTE" : "DRY-RUN";
+const srcDir = getArg("--src", "./src");
 
 const rootDir = process.cwd();
 const branchName = "chore/flag-offline-shield-sync";
@@ -73,23 +79,34 @@ function runOutageCheck() {
     "scripts",
     "verify-outage.mjs"
   );
-  const raw = execFileSync(
+  const res = spawnSync(
     process.execPath,
-    [scriptPath, "--snapshot", "./public/flags.json"],
+    [scriptPath, "--src", srcDir, "--snapshot", "./public/flags.json"],
     { cwd: rootDir, encoding: "utf8" }
   );
-  const parsed = JSON.parse(raw);
-  if (!parsed || parsed.passed !== true) {
-    throw new Error("verify-outage.mjs did not report passed: true");
-  }
-  return parsed;
+  const stdout = (res.stdout ?? "").trim();
+  const parsed = stdout ? JSON.parse(stdout) : null;
+  return { exitCode: res.status ?? 1, report: parsed, stderr: (res.stderr ?? "").trim() };
 }
 
-function buildPrBody(audit, outage, benchmark) {
+function buildPrBody(audit, outageResult, benchmark) {
   const tokenLine =
     benchmark?.cliFlagList && benchmark?.fullDemoRunTotal
-      ? `- **Measured CLI Payload:** ${benchmark.cliFlagList.unfilteredBytes} B -> ${benchmark.cliFlagList.filteredBytes} B (${benchmark.cliFlagList.byteReductionPercent}% byte reduction; full demo run: ${benchmark.fullDemoRunTotal.totalBytes} B / ~${benchmark.fullDemoRunTotal.totalEstimatedTokens} est. tokens via bytes/4)`
+      ? `- **Measured CLI Payload:** ${benchmark.cliFlagList.unfilteredBytes} B -> ${benchmark.cliFlagList.filteredBytes} B (${benchmark.cliFlagList.byteReductionPercent}% byte reduction)`
       : "- **CLI Query:** `flagsmith flag list --json --jq '[.[] | {name: .feature, enabled, value}]'`";
+
+  const outage = outageResult.report;
+  const outageLines =
+    outageResult.exitCode === 0 && outage?.passed === true
+      ? [
+          `- **Result:** \`passed: true\` (${outage.flagCount} flags checked in \`${outage.snapshotPath}\`, \`${outage.appCodeScan.unprotectedInits.length}\` unprotected inits in \`${outage.appCodeScan.srcPath}\`)`,
+          `- **Positive Control (local mock SDK server):** \`sdkSource: ${outage.positiveControl.sdkSource}\` (${outage.positiveControl.httpRequests} HTTP request)`,
+          `- **Unprotected Outage (\`${outage.unprotectedOutage.apiUrl}\`):** \`sdkSource: ${outage.unprotectedOutage.sdkSource}\`, error: \`${outage.unprotectedOutage.networkError}\``,
+          `- **Shielded Outage (\`${outage.shieldedOutage.apiUrl}\`):** \`sdkSource: ${outage.shieldedOutage.sdkSource}\`, \`${outage.shieldedOutage.flagsVerified}/${outage.flagCount}\` baked flags verified`,
+        ]
+      : [
+          `- **Result:** \`passed: false\` (exit ${outageResult.exitCode}) — ${outage?.reason || outageResult.stderr || "outage check failed"}`,
+        ];
 
   return (
     [
@@ -103,10 +120,7 @@ function buildPrBody(audit, outage, benchmark) {
       tokenLine,
       "",
       "### Outage Verification (`verify-outage.mjs`)",
-      `- **Result:** \`passed: ${outage.passed}\` (${outage.flagCount} flags checked in \`${outage.snapshotPath}\`)`,
-      `- **Positive Control (local mock SDK server):** \`sdkSource: ${outage.positiveControl.sdkSource}\` (${outage.positiveControl.httpRequests} HTTP request)`,
-      `- **Unprotected Outage (\`${outage.unprotectedOutage.apiUrl}\`):** \`sdkSource: ${outage.unprotectedOutage.sdkSource}\`, error: \`${outage.unprotectedOutage.networkError}\``,
-      `- **Shielded Outage (\`${outage.shieldedOutage.apiUrl}\`):** \`sdkSource: ${outage.shieldedOutage.sdkSource}\`, \`${outage.shieldedOutage.flagsVerified}/${outage.flagCount}\` baked flags verified`,
+      ...outageLines,
       "- Human Approval Gate confirmed before branch creation & PR submission",
     ].join("\n") + "\n"
   );
@@ -114,11 +128,11 @@ function buildPrBody(audit, outage, benchmark) {
 
 function main() {
   const audit = runAudit();
-  const outage = runOutageCheck();
+  const outageResult = runOutageCheck();
   const benchmark = loadBenchmark();
   const prTitle =
     "chore(flags): sync offline defaults & harden Flagsmith fallbacks";
-  const prBody = buildPrBody(audit, outage, benchmark);
+  const prBody = buildPrBody(audit, outageResult, benchmark);
   const ghBin = resolveGhBinary();
 
   console.log(`=== Flag Offline Shield PR Workflow (${mode}) ===`);
@@ -136,6 +150,13 @@ function main() {
     console.log("Re-run with `--approve` after human review to execute:");
     console.log("  node scripts/open-shield-pr.mjs --approve");
     process.exit(0);
+  }
+
+  if (outageResult.exitCode !== 0 || outageResult.report?.passed !== true) {
+    console.error(
+      "ERROR: Refusing to open PR because verify-outage.mjs failed on --src. Patch unprotected SDK inits first."
+    );
+    process.exit(1);
   }
 
   if (!ghBin) {
