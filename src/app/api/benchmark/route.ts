@@ -31,7 +31,7 @@ export async function GET() {
       !parsed ||
       parsed.status !== "measured" ||
       !parsed.cliFlagList ||
-      !parsed.fullDemoRunTotal
+      !parsed.skillPromptAndScriptOutputsTotal
     ) {
       return NextResponse.json(
         {

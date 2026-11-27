@@ -82,19 +82,33 @@ export async function boot() {
     fs.rmSync(isolatedRepoDir, { recursive: true, force: true });
   });
 
-  it("includes LICENSE and SKILL.md with relative script references and environment document warning", () => {
+  it("includes LICENSE, slim SKILL.md (<6KB), references/, and environment document warning", () => {
     expect(fs.existsSync(path.join(copiedSkillDir, "LICENSE"))).toBe(true);
     const skillMd = fs.readFileSync(path.join(copiedSkillDir, "SKILL.md"), "utf8");
+    const skillBytes = Buffer.byteLength(skillMd, "utf8");
+    expect(skillBytes).toBeLessThan(6000);
 
     expect(skillMd).toContain("scripts/audit-flags.sh");
     expect(skillMd).toContain("scripts/check-drift.mjs");
     expect(skillMd).toContain("scripts/bake-snapshot.mjs");
     expect(skillMd).toContain("scripts/verify-outage.mjs");
+    expect(skillMd).toContain("references/troubleshooting-and-rollback.md");
+    expect(skillMd).toContain("references/scanner-limitations.md");
     expect(skillMd).not.toContain("npm run audit:flags");
     expect(skillMd).not.toContain("npm run benchmark:tokens");
     expect(skillMd).toMatch(/environment document/i);
     expect(skillMd).toMatch(/NEVER commit/i);
-    expect(skillMd).toMatch(/Rollback/i);
+
+    const rollbackDoc = fs.readFileSync(
+      path.join(copiedSkillDir, "references", "troubleshooting-and-rollback.md"),
+      "utf8"
+    );
+    expect(rollbackDoc).toMatch(/Rollback/i);
+    const limitsDoc = fs.readFileSync(
+      path.join(copiedSkillDir, "references", "scanner-limitations.md"),
+      "utf8"
+    );
+    expect(limitsDoc).toMatch(/Does NOT Detect/i);
   });
 
   it("runs copied check-drift.mjs and verify-outage.mjs inside the isolated repo with zero dependency on host repo", () => {

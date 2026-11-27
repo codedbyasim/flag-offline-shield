@@ -364,18 +364,23 @@ export async function initClient() {
       bench.cliFlagList.filteredBytes
     );
     expect(bench.skillDoc.bytes).toBeGreaterThan(0);
+    expect(bench.skillDoc.bytes).toBeLessThan(6000);
+    expect(Object.keys(bench.referenceDocs).length).toBeGreaterThanOrEqual(2);
     expect(Object.keys(bench.scriptOutputs)).toEqual([
       "audit-flags.sh",
       "check-drift.mjs",
       "bake-snapshot.mjs",
       "verify-outage.mjs",
     ]);
-    expect(bench.fullDemoRunTotal.totalBytes).toBe(
+    expect(bench.skillPromptAndScriptOutputsTotal.totalBytes).toBe(
       bench.skillDoc.bytes +
         bench.scriptOutputs["audit-flags.sh"].bytes +
         bench.scriptOutputs["check-drift.mjs"].bytes +
         bench.scriptOutputs["bake-snapshot.mjs"].bytes +
         bench.scriptOutputs["verify-outage.mjs"].bytes
+    );
+    expect(bench.withAllReferencesTotal.totalBytes).toBeGreaterThan(
+      bench.skillPromptAndScriptOutputsTotal.totalBytes
     );
     expect(bench.cliCommand).toContain(EXPECTED_JQ);
 

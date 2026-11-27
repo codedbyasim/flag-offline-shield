@@ -1,18 +1,20 @@
 #!/usr/bin/env node
 /**
  * benchmark-tokens.mjs
- * Honest Token & Payload Benchmark for Flag Offline Shield.
+ * Honest Payload & Estimated Token Measurements for Flag Offline Shield.
  *
- * Measures ONLY real CLI and bundled skill script outputs (no synthetic samples,
- * no placeholder numbers). Exits non-zero if there are 0 flags or any CLI/script
- * output is empty or invalid.
+ * Measures ONLY real CLI, SKILL.md, references/, and bundled script outputs
+ * (no synthetic samples, no placeholder numbers). Exits non-zero if there are
+ * 0 flags or any CLI/script output is empty or invalid.
  *
- * Reports:
- *   - Unfiltered `flagsmith flag list --json` vs filtered `--json --jq` bytes & bytes/4 estimate
- *   - `skills/flag-offline-shield/SKILL.md` bytes & bytes/4 estimate
- *   - Output size of every bundled skill script (audit-flags.sh, check-drift.mjs,
- *     bake-snapshot.mjs, verify-outage.mjs)
- *   - Total bytes & bytes/4 estimated tokens for one full demo run
+ * NOTE: Does NOT claim to measure a "full demo run" (which also includes target
+ * app source reads, `git diff`, and interactive chat messages). Reports:
+ *   - Unfiltered vs filtered `flagsmith flag list --json`
+ *   - `SKILL.md` bytes & bytes/4 estimate
+ *   - On-demand `references/*` files
+ *   - Every bundled script output (`audit-flags.sh`, `check-drift.mjs`, `bake-snapshot.mjs`, `verify-outage.mjs`)
+ *   - `skillPromptAndScriptOutputsTotal` (SKILL.md + 4 script outputs)
+ *   - `withAllReferencesTotal` (SKILL.md + all references/* + 4 script outputs)
  */
 
 import fs from "node:fs";
@@ -25,6 +27,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
 const SKILL_DIR = path.join(REPO_ROOT, "skills", "flag-offline-shield");
 const SKILL_MD_PATH = path.join(SKILL_DIR, "SKILL.md");
+const REFERENCES_DIR = path.join(SKILL_DIR, "references");
 
 const JQ_EXPR = "[.[] | {name: .feature, enabled, value}]";
 const CLI_COMMAND = `flagsmith flag list --json --jq '${JQ_EXPR}'`;
@@ -223,13 +226,28 @@ function runAuditFlagsSh(env) {
   return stdout;
 }
 
+function measureReferenceDocs() {
+  const referenceDocs = {};
+  if (!fs.existsSync(REFERENCES_DIR)) return referenceDocs;
+  const entries = fs.readdirSync(REFERENCES_DIR).sort();
+  for (const name of entries) {
+    const full = path.join(REFERENCES_DIR, name);
+    if (fs.statSync(full).isFile()) {
+      referenceDocs[`references/${name}`] = measureText(
+        fs.readFileSync(full, "utf8")
+      );
+    }
+  }
+  return referenceDocs;
+}
+
 function main() {
   const env = buildEnv();
   const apiUrlArgs = env.FLAGSMITH_API_URL
     ? ["--api-url", env.FLAGSMITH_API_URL]
     : [];
 
-  // 1. Measure real CLI unfiltered vs filtered `flag list`
+  // 1. Real CLI unfiltered vs filtered `flag list`
   const unfiltered = runFlagsmithCli(
     ["flag", "list", ...apiUrlArgs, "--json"],
     env
@@ -270,11 +288,12 @@ function main() {
     ).toFixed(1)
   );
 
-  // 2. Measure real SKILL.md size
+  // 2. Real SKILL.md and on-demand references/*
   const skillMdContent = fs.readFileSync(SKILL_MD_PATH, "utf8");
   const skillDocMetrics = measureText(skillMdContent);
+  const referenceDocs = measureReferenceDocs();
 
-  // 3. Measure every bundled skill script's real output
+  // 3. Every bundled skill script's real output
   const auditShOut = runAuditFlagsSh(env);
   const checkDriftOut = runNodeScript(
     path.join(SKILL_DIR, "scripts", "check-drift.mjs"),
@@ -311,15 +330,18 @@ function main() {
     "verify-outage.mjs": measureText(verifyOutageOut),
   };
 
-  // 4. Total bytes & estimated tokens for one full demo run
-  // (SKILL.md loaded once + audit-flags.sh + check-drift.mjs + bake-snapshot.mjs + verify-outage.mjs)
-  const totalBytes =
-    skillDocMetrics.bytes +
-    scriptOutputs["audit-flags.sh"].bytes +
-    scriptOutputs["check-drift.mjs"].bytes +
-    scriptOutputs["bake-snapshot.mjs"].bytes +
-    scriptOutputs["verify-outage.mjs"].bytes;
-  const totalEstimatedTokens = Math.ceil(totalBytes / 4);
+  // 4. Explicit scoped totals (does NOT claim to include target-repo file reads, git diff, or chat prose)
+  const scriptsTotalBytes = Object.values(scriptOutputs).reduce(
+    (sum, m) => sum + m.bytes,
+    0
+  );
+  const refsTotalBytes = Object.values(referenceDocs).reduce(
+    (sum, m) => sum + m.bytes,
+    0
+  );
+
+  const skillAndScriptsBytes = skillDocMetrics.bytes + scriptsTotalBytes;
+  const withAllRefsBytes = skillAndScriptsBytes + refsTotalBytes;
 
   const report = {
     status: "measured",
@@ -340,8 +362,9 @@ function main() {
       bytes: skillDocMetrics.bytes,
       estimatedTokens: skillDocMetrics.estimatedTokens,
     },
+    referenceDocs,
     scriptOutputs,
-    fullDemoRunTotal: {
+    skillPromptAndScriptOutputsTotal: {
       includedComponents: [
         "skills/flag-offline-shield/SKILL.md",
         "scripts/audit-flags.sh",
@@ -349,8 +372,17 @@ function main() {
         "scripts/bake-snapshot.mjs",
         "scripts/verify-outage.mjs",
       ],
-      totalBytes,
-      totalEstimatedTokens,
+      notIncluded: [
+        "references/* (loaded on demand only when troubleshooting or checking limitations)",
+        "target repository source file reads and git diff output (varies by target repo)",
+        "interactive agent/user chat messages",
+      ],
+      totalBytes: skillAndScriptsBytes,
+      totalEstimatedTokens: Math.ceil(skillAndScriptsBytes / 4),
+    },
+    withAllReferencesTotal: {
+      totalBytes: withAllRefsBytes,
+      totalEstimatedTokens: Math.ceil(withAllRefsBytes / 4),
     },
   };
 

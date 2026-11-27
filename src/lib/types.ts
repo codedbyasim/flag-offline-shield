@@ -90,9 +90,15 @@ export interface TokenBenchmarkData {
     bytes: number;
     estimatedTokens: number;
   };
+  referenceDocs: Record<string, ByteTokenMetric>;
   scriptOutputs: Record<string, ByteTokenMetric>;
-  fullDemoRunTotal: {
+  skillPromptAndScriptOutputsTotal: {
     includedComponents: string[];
+    notIncluded: string[];
+    totalBytes: number;
+    totalEstimatedTokens: number;
+  };
+  withAllReferencesTotal: {
     totalBytes: number;
     totalEstimatedTokens: number;
   };

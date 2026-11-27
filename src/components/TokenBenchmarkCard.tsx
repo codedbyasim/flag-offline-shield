@@ -38,7 +38,14 @@ export function TokenBenchmarkCard({ benchmark }: TokenBenchmarkCardProps) {
     );
   }
 
-  const { cliFlagList, skillDoc, scriptOutputs, fullDemoRunTotal } = benchmark;
+  const {
+    cliFlagList,
+    skillDoc,
+    referenceDocs,
+    scriptOutputs,
+    skillPromptAndScriptOutputsTotal,
+    withAllReferencesTotal,
+  } = benchmark;
 
   const filteredWidthPct =
     cliFlagList.unfilteredBytes > 0
@@ -163,12 +170,34 @@ export function TokenBenchmarkCard({ benchmark }: TokenBenchmarkCardProps) {
                 </tr>
               ))}
               <tr className="bg-[#111827] font-semibold text-white">
-                <td className="px-3 py-2">Full Demo Run Total</td>
+                <td className="px-3 py-2">SKILL.md + 4 Script Outputs</td>
                 <td className="px-3 py-2 text-right">
-                  {fullDemoRunTotal.totalBytes.toLocaleString()}
+                  {skillPromptAndScriptOutputsTotal.totalBytes.toLocaleString()}
                 </td>
                 <td className="px-3 py-2 text-right text-emerald-300">
-                  ~{fullDemoRunTotal.totalEstimatedTokens.toLocaleString()}
+                  ~{skillPromptAndScriptOutputsTotal.totalEstimatedTokens.toLocaleString()}
+                </td>
+              </tr>
+              {Object.entries(referenceDocs ?? {}).map(([name, metric]) => (
+                <tr key={name} className="text-slate-400">
+                  <td className="px-3 py-1.5">{name} (on-demand)</td>
+                  <td className="px-3 py-1.5 text-right">
+                    {metric.bytes.toLocaleString()}
+                  </td>
+                  <td className="px-3 py-1.5 text-right">
+                    ~{metric.estimatedTokens.toLocaleString()}
+                  </td>
+                </tr>
+              ))}
+              <tr className="bg-[#111827]/70 font-medium text-slate-200">
+                <td className="px-3 py-1.5">
+                  SKILL.md + All References + 4 Scripts
+                </td>
+                <td className="px-3 py-1.5 text-right">
+                  {withAllReferencesTotal.totalBytes.toLocaleString()}
+                </td>
+                <td className="px-3 py-1.5 text-right">
+                  ~{withAllReferencesTotal.totalEstimatedTokens.toLocaleString()}
                 </td>
               </tr>
             </tbody>
@@ -176,7 +205,8 @@ export function TokenBenchmarkCard({ benchmark }: TokenBenchmarkCardProps) {
         </div>
 
         <p className="text-[11px] text-slate-400">
-          Note: {benchmark.tokenEstimationMethod}.
+          Note: {benchmark.tokenEstimationMethod}. Excludes target-repo file
+          reads, <code className="font-mono">git diff</code>, and chat prose.
         </p>
       </div>
 

@@ -1,6 +1,6 @@
 {
   "status": "measured",
-  "generatedAt": "2026-11-27T21:26:51.561Z",
+  "generatedAt": "2026-11-27T21:55:55.160Z",
   "measurementSource": "live-flagsmith-cli",
   "tokenEstimationMethod": "ceil(utf8Bytes / 4) — byte-length heuristic estimate, not an exact model tokenizer count",
   "flagCount": 3,
@@ -14,8 +14,18 @@
   },
   "skillDoc": {
     "path": "skills/flag-offline-shield/SKILL.md",
-    "bytes": 12673,
-    "estimatedTokens": 3169
+    "bytes": 5524,
+    "estimatedTokens": 1381
+  },
+  "referenceDocs": {
+    "references/scanner-limitations.md": {
+      "bytes": 1959,
+      "estimatedTokens": 490
+    },
+    "references/troubleshooting-and-rollback.md": {
+      "bytes": 2546,
+      "estimatedTokens": 637
+    }
   },
   "scriptOutputs": {
     "audit-flags.sh": {
@@ -23,19 +33,19 @@
       "estimatedTokens": 46
     },
     "check-drift.mjs": {
-      "bytes": 1488,
-      "estimatedTokens": 372
+      "bytes": 1003,
+      "estimatedTokens": 251
     },
     "bake-snapshot.mjs": {
       "bytes": 265,
       "estimatedTokens": 67
     },
     "verify-outage.mjs": {
-      "bytes": 566,
-      "estimatedTokens": 142
+      "bytes": 1104,
+      "estimatedTokens": 276
     }
   },
-  "fullDemoRunTotal": {
+  "skillPromptAndScriptOutputsTotal": {
     "includedComponents": [
       "skills/flag-offline-shield/SKILL.md",
       "scripts/audit-flags.sh",
@@ -43,7 +53,16 @@
       "scripts/bake-snapshot.mjs",
       "scripts/verify-outage.mjs"
     ],
-    "totalBytes": 15176,
-    "totalEstimatedTokens": 3794
+    "notIncluded": [
+      "references/* (loaded on demand only when troubleshooting or checking limitations)",
+      "target repository source file reads and git diff output (varies by target repo)",
+      "interactive agent/user chat messages"
+    ],
+    "totalBytes": 8080,
+    "totalEstimatedTokens": 2020
+  },
+  "withAllReferencesTotal": {
+    "totalBytes": 12585,
+    "totalEstimatedTokens": 3147
   }
 }
