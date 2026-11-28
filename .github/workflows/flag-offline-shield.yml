@@ -49,7 +49,10 @@ jobs:
       - name: Run Automated Test Suite & Standalone Outage Check
         run: |
           npm test
-          node skills/flag-offline-shield/scripts/verify-outage.mjs --src ./fixtures/patched-app/src --snapshot ./public/flags.json > outage-report.json
+          node skills/flag-offline-shield/scripts/verify-outage.mjs \
+            --src ./fixtures/patched-app/src \
+            --snapshot ./public/flags.json \
+            --smoke "npx vitest run tests/outage-resilience.test.ts" > outage-report.json
           cat outage-report.json
 
       - name: Run Low-Token Drift & Fallback Audit (--json --jq)
@@ -59,16 +62,30 @@ jobs:
           FLAGSMITH_API_URL: ${{ vars.FLAGSMITH_API_URL }}
         run: |
           if [ -n "$FLAGSMITH_API_KEY" ]; then
-            node skills/flag-offline-shield/scripts/check-drift.mjs --src ./src --snapshot ./public/flags.json > drift-report.json
-          else
-            echo "FLAGSMITH_API_KEY secret not set; running deterministic fixture audit."
             node skills/flag-offline-shield/scripts/check-drift.mjs \
-              --src ./fixtures/sample-app/src \
-              --snapshot ./fixtures/sample-app/public/flags.json \
-              --live-file ./fixtures/sample-app/live-flags.fixture.json > drift-report.json
+              --src ./fixtures/patched-app/src \
+              --snapshot ./public/flags.json \
+              --fail-on-findings > drift-report.json
+            node skills/flag-offline-shield/scripts/check-drift.mjs \
+              --src ./src \
+              --snapshot ./public/flags.json > demo-drift-report.json
+          else
+            echo "::warning::FLAGSMITH_API_KEY secret is not set; live Flagsmith drift was NOT checked."
+            node -e 'const fs=require("node:fs"); const s=JSON.parse(fs.readFileSync("./public/flags.json","utf8")); const arr=Object.entries(s.flags).map(([name,v])=>({name,enabled:Boolean(v.enabled),value:v.value??null})); fs.writeFileSync("local-live-flags.json", JSON.stringify(arr));'
+            node skills/flag-offline-shield/scripts/check-drift.mjs \
+              --src ./fixtures/patched-app/src \
+              --snapshot ./public/flags.json \
+              --live-file ./local-live-flags.json \
+              --fail-on-findings > drift-report.json
+            node skills/flag-offline-shield/scripts/check-drift.mjs \
+              --src ./src \
+              --snapshot ./public/flags.json \
+              --live-file ./local-live-flags.json > demo-drift-report.json
+            rm -f local-live-flags.json
           fi
           node -e 'const r = JSON.parse(require("node:fs").readFileSync("drift-report.json","utf8")); if (!r || typeof r.summary?.liveFlags !== "number") process.exit(1);'
           cat drift-report.json
+          cat demo-drift-report.json
 
       - name: Publish Step Summary
         run: |
@@ -80,9 +97,14 @@ jobs:
             cat outage-report.json
             echo '```'
             echo ""
-            echo "### Compact AST Drift Audit (\`check-drift.mjs\`)"
+            echo "### Enforced Drift & AST Audit (\`./fixtures/patched-app/src\` with \`--fail-on-findings\`)"
             echo '```json'
             cat drift-report.json
+            echo '```'
+            echo ""
+            echo "### Demo App Report (\`./src\`, informational — intentionally contains unprotected baseline)"
+            echo '```json'
+            cat demo-drift-report.json
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -114,7 +136,10 @@ jobs:
           FLAGSMITH_SDK_API_URL: ${{ vars.FLAGSMITH_SDK_API_URL }}
         run: |
           node skills/flag-offline-shield/scripts/bake-snapshot.mjs --out ./public/flags.json
-          node skills/flag-offline-shield/scripts/verify-outage.mjs --src ./fixtures/patched-app/src --snapshot ./public/flags.json > outage-report.json
+          node skills/flag-offline-shield/scripts/verify-outage.mjs \
+            --src ./fixtures/patched-app/src \
+            --snapshot ./public/flags.json \
+            --smoke "npx vitest run tests/outage-resilience.test.ts" > outage-report.json
           npm test
 
       - name: Open Human-Approved Pull Request
