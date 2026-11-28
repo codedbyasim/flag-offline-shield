@@ -19,11 +19,15 @@ import { TokenBenchmarkCard } from "./TokenBenchmarkCard";
 interface ControlRoomProps {
   initialSnapshot: OfflineSnapshot;
   initialBenchmark: TokenBenchmarkData | null;
+  syncEnabled: boolean;
+  syncDisabledReason: string | null;
 }
 
 export function ControlRoom({
   initialSnapshot,
   initialBenchmark,
+  syncEnabled,
+  syncDisabledReason,
 }: ControlRoomProps) {
   const [simulateOutage, setSimulateOutage] = useState(false);
   const [auditMode, setAuditMode] = useState<"live" | "fixture">("live");
@@ -111,15 +115,12 @@ export function ControlRoom({
 
   return (
     <div className="min-h-screen bg-[#0B0F19]">
-      <TopControlBar
-        simulateOutage={simulateOutage}
-        onToggleOutage={setSimulateOutage}
-        apiStatus={apiStatus}
-      />
+      <TopControlBar apiStatus={apiStatus} />
 
-      <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 lg:py-8">
+      <main className="mx-auto max-w-7xl space-y-5 px-4 py-4 sm:px-6 lg:py-5">
         <SplitComparisonHero
           simulateOutage={simulateOutage}
+          onToggleOutage={setSimulateOutage}
           offlineFlags={snapshot.flags}
           onUnprotectedStateChange={setUnprotectedSdkState}
         />
@@ -132,11 +133,13 @@ export function ControlRoom({
           onRunAudit={() => void runAudit(auditMode)}
         />
 
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
           <HumanApprovalGate
             report={auditReport}
             auditMode={auditMode}
             onSnapshotSynced={handleSnapshotSynced}
+            syncEnabled={syncEnabled}
+            syncDisabledReason={syncDisabledReason}
           />
           <TokenBenchmarkCard benchmark={benchmark} />
         </div>

@@ -37,14 +37,38 @@ function loadInitialBenchmark(): TokenBenchmarkData | null {
   }
 }
 
+function getSnapshotSyncStatus(): {
+  enabled: boolean;
+  disabledReason: string | null;
+} {
+  if (process.env.NODE_ENV === "production") {
+    return {
+      enabled: false,
+      disabledReason:
+        "Snapshot sync is disabled in production. Run locally with ALLOW_LOCAL_SNAPSHOT_SYNC=true to bake public/flags.json.",
+    };
+  }
+  if (process.env.ALLOW_LOCAL_SNAPSHOT_SYNC !== "true") {
+    return {
+      enabled: false,
+      disabledReason:
+        "Snapshot sync is disabled. Set ALLOW_LOCAL_SNAPSHOT_SYNC=true in .env.local to enable local writes.",
+    };
+  }
+  return { enabled: true, disabledReason: null };
+}
+
 export default function HomePage() {
   const initialSnapshot = loadInitialSnapshot();
   const initialBenchmark = loadInitialBenchmark();
+  const syncStatus = getSnapshotSyncStatus();
 
   return (
     <ControlRoom
       initialSnapshot={initialSnapshot}
       initialBenchmark={initialBenchmark}
+      syncEnabled={syncStatus.enabled}
+      syncDisabledReason={syncStatus.disabledReason}
     />
   );
 }

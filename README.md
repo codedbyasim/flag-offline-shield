@@ -87,13 +87,13 @@ Measured by `npm run benchmark:tokens` against the live 3-flag Flagsmith project
 | Filtered `flagsmith flag list --json --jq '[.[] \| {name: .feature, enabled, value}]'` | `184` B | `~46` (`77.8%` byte reduction) |
 | `skills/flag-offline-shield/SKILL.md` | `5,687` B | `~1,422` |
 | `scripts/audit-flags.sh` output | `184` B | `~46` |
-| `scripts/check-drift.mjs` output (compact schema, problem rows only) | `1,005` B | `~252` |
+| `scripts/check-drift.mjs` output (compact schema, problem rows only) | `1,006` B | `~252` |
 | `scripts/bake-snapshot.mjs` output | `265` B | `~67` |
 | `scripts/verify-outage.mjs` output | `1,168` B | `~292` |
-| **`SKILL.md` + 4 Script Outputs Total** | **`8,309` B** | **`~2,078`** |
+| **`SKILL.md` + 4 Script Outputs Total** | **`8,310` B** | **`~2,078`** |
 | `references/scanner-limitations.md` (on-demand) | `2,642` B | `~661` |
 | `references/troubleshooting-and-rollback.md` (on-demand) | `2,546` B | `~637` |
-| **`SKILL.md` + All References + 4 Script Outputs** | **`13,497` B** | **`~3,375`** |
+| **`SKILL.md` + All References + 4 Script Outputs** | **`13,498` B** | **`~3,375`** |
 
 ---
 

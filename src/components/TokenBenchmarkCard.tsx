@@ -15,16 +15,16 @@ export function TokenBenchmarkCard({ benchmark }: TokenBenchmarkCardProps) {
     return (
       <section
         aria-labelledby="token-benchmark-heading"
-        className="flex flex-col justify-between rounded-xl border border-[#1F2937] bg-[#111827] p-5"
+        className="flex flex-col rounded-xl border border-[#1F2937] bg-[#111827] p-5"
       >
         <div className="space-y-3">
           <h2
             id="token-benchmark-heading"
-            className="text-sm font-semibold text-white"
+            className="text-base font-semibold text-white"
           >
-            Payload &amp; Estimated Token Measurements
+            Measured Payload &amp; Token Estimates
           </h2>
-          <div className="flex items-start gap-2.5 rounded-lg border border-[#F59E0B]/40 bg-[#F59E0B]/10 p-3.5 text-xs text-amber-200">
+          <div className="flex items-start gap-2.5 rounded-lg border border-[#F59E0B]/40 bg-[#F59E0B]/10 p-3.5 text-sm text-amber-200">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#F59E0B]" />
             <div>
               No measured benchmark found at{" "}
@@ -67,23 +67,18 @@ export function TokenBenchmarkCard({ benchmark }: TokenBenchmarkCardProps) {
   return (
     <section
       aria-labelledby="token-benchmark-heading"
-      className="flex flex-col justify-between rounded-xl border border-[#1F2937] bg-[#111827] p-5"
+      className="flex flex-col rounded-xl border border-[#1F2937] bg-[#111827] p-5"
     >
       <div className="space-y-4">
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <div className="flex items-center gap-2">
-              <h2
-                id="token-benchmark-heading"
-                className="text-sm font-semibold text-white"
-              >
-                Measured Payload &amp; Token Estimates
-              </h2>
-              <span className="rounded bg-[#6366F1]/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-indigo-300">
-                Track 04
-              </span>
-            </div>
-            <p className="mt-0.5 text-xs text-slate-400">
+            <h2
+              id="token-benchmark-heading"
+              className="text-base font-semibold text-white"
+            >
+              Measured Payload &amp; Token Estimates
+            </h2>
+            <p className="mt-0.5 text-[13px] text-slate-300">
               Measured from live CLI ({benchmark.flagCount} flags) ·{" "}
               {new Date(benchmark.generatedAt).toLocaleString()}
             </p>
@@ -94,7 +89,7 @@ export function TokenBenchmarkCard({ benchmark }: TokenBenchmarkCardProps) {
               <Zap className="h-5 w-5" />
               {cliFlagList.byteReductionPercent.toFixed(1)}%
             </div>
-            <div className="text-[11px] font-medium text-slate-400">
+            <div className="text-[13px] font-medium text-slate-300">
               CLI Byte Reduction
             </div>
           </div>
@@ -103,8 +98,8 @@ export function TokenBenchmarkCard({ benchmark }: TokenBenchmarkCardProps) {
         {/* CLI Unfiltered vs Filtered Bar Comparison */}
         <div className="space-y-3 rounded-lg border border-[#1F2937] bg-[#0B0F19] p-4">
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-slate-300">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+              <span className="text-slate-200">
                 Unfiltered <code className="font-mono">flag list --json</code>
               </span>
               <span className="font-mono font-semibold text-red-300">
@@ -119,7 +114,7 @@ export function TokenBenchmarkCard({ benchmark }: TokenBenchmarkCardProps) {
           </div>
 
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
               <span className="font-medium text-white">
                 Filtered <code className="font-mono text-indigo-300">--json --jq</code>
               </span>
@@ -138,65 +133,48 @@ export function TokenBenchmarkCard({ benchmark }: TokenBenchmarkCardProps) {
           </div>
         </div>
 
-        {/* Full Demo Run Breakdown (SKILL.md + every script output) */}
-        <div className="overflow-x-auto rounded-lg border border-[#1F2937] bg-[#0B0F19]">
-          <table className="w-full text-left font-mono text-[11px]">
-            <thead className="border-b border-[#1F2937] text-[10px] uppercase tracking-wider text-slate-400">
+        {/* 3 Always-Visible Summary Rows */}
+        <div className="rounded-lg border border-[#1F2937] bg-[#0B0F19]">
+          <table className="w-full table-fixed text-left font-mono text-[13px]">
+            <thead className="border-b border-[#1F2937] text-[13px] uppercase tracking-wider text-slate-300">
               <tr>
-                <th className="px-3 py-2">Component</th>
-                <th className="px-3 py-2 text-right">Bytes</th>
-                <th className="px-3 py-2 text-right">Est. Tokens (B/4)</th>
+                <th className="w-[54%] px-2.5 py-2 sm:px-3">Component</th>
+                <th className="w-[21%] px-2 py-2 text-right sm:px-3">Bytes</th>
+                <th className="w-[25%] px-2.5 py-2 text-right sm:px-3">
+                  Tokens (B/4)
+                </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#1F2937] text-slate-300">
+            <tbody className="divide-y divide-[#1F2937] text-slate-200">
               <tr>
-                <td className="px-3 py-1.5">{skillDoc.path}</td>
-                <td className="px-3 py-1.5 text-right">
+                <td className="px-2.5 py-2 break-words sm:px-3">SKILL.md</td>
+                <td className="whitespace-nowrap px-2 py-2 text-right sm:px-3">
                   {skillDoc.bytes.toLocaleString()}
                 </td>
-                <td className="px-3 py-1.5 text-right">
+                <td className="whitespace-nowrap px-2.5 py-2 text-right sm:px-3">
                   ~{skillDoc.estimatedTokens.toLocaleString()}
                 </td>
               </tr>
-              {Object.entries(scriptOutputs).map(([name, metric]) => (
-                <tr key={name}>
-                  <td className="px-3 py-1.5">scripts/{name}</td>
-                  <td className="px-3 py-1.5 text-right">
-                    {metric.bytes.toLocaleString()}
-                  </td>
-                  <td className="px-3 py-1.5 text-right">
-                    ~{metric.estimatedTokens.toLocaleString()}
-                  </td>
-                </tr>
-              ))}
               <tr className="bg-[#111827] font-semibold text-white">
-                <td className="px-3 py-2">SKILL.md + 4 Script Outputs</td>
-                <td className="px-3 py-2 text-right">
+                <td className="px-2.5 py-2 break-words sm:px-3">
+                  SKILL.md + 4 script outputs
+                </td>
+                <td className="whitespace-nowrap px-2 py-2 text-right sm:px-3">
                   {skillPromptAndScriptOutputsTotal.totalBytes.toLocaleString()}
                 </td>
-                <td className="px-3 py-2 text-right text-emerald-300">
-                  ~{skillPromptAndScriptOutputsTotal.totalEstimatedTokens.toLocaleString()}
+                <td className="whitespace-nowrap px-2.5 py-2 text-right text-emerald-300 sm:px-3">
+                  ~
+                  {skillPromptAndScriptOutputsTotal.totalEstimatedTokens.toLocaleString()}
                 </td>
               </tr>
-              {Object.entries(referenceDocs ?? {}).map(([name, metric]) => (
-                <tr key={name} className="text-slate-400">
-                  <td className="px-3 py-1.5">{name} (on-demand)</td>
-                  <td className="px-3 py-1.5 text-right">
-                    {metric.bytes.toLocaleString()}
-                  </td>
-                  <td className="px-3 py-1.5 text-right">
-                    ~{metric.estimatedTokens.toLocaleString()}
-                  </td>
-                </tr>
-              ))}
-              <tr className="bg-[#111827]/70 font-medium text-slate-200">
-                <td className="px-3 py-1.5">
-                  SKILL.md + All References + 4 Scripts
+              <tr>
+                <td className="px-2.5 py-2 break-words sm:px-3">
+                  SKILL.md + all references + 4 scripts
                 </td>
-                <td className="px-3 py-1.5 text-right">
+                <td className="whitespace-nowrap px-2 py-2 text-right sm:px-3">
                   {withAllReferencesTotal.totalBytes.toLocaleString()}
                 </td>
-                <td className="px-3 py-1.5 text-right">
+                <td className="whitespace-nowrap px-2.5 py-2 text-right sm:px-3">
                   ~{withAllReferencesTotal.totalEstimatedTokens.toLocaleString()}
                 </td>
               </tr>
@@ -204,7 +182,62 @@ export function TokenBenchmarkCard({ benchmark }: TokenBenchmarkCardProps) {
           </table>
         </div>
 
-        <p className="text-[11px] text-slate-400">
+        {/* Collapsible Per-file Breakdown */}
+        <details className="rounded-lg border border-[#1F2937] bg-[#0B0F19] p-3">
+          <summary className="cursor-pointer text-sm font-medium text-slate-200 hover:text-white">
+            Per-file breakdown
+          </summary>
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full table-fixed text-left font-mono text-[13px]">
+              <thead className="border-b border-[#1F2937] text-[13px] uppercase tracking-wider text-slate-300">
+                <tr>
+                  <th className="w-[56%] px-2 py-1.5">File / Script Output</th>
+                  <th className="w-[20%] px-2 py-1.5 text-right">Bytes</th>
+                  <th className="w-[24%] px-2 py-1.5 text-right">
+                    Tokens (B/4)
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#1F2937] text-slate-300">
+                <tr>
+                  <td className="px-2 py-1.5 break-all">{skillDoc.path}</td>
+                  <td className="whitespace-nowrap px-2 py-1.5 text-right">
+                    {skillDoc.bytes.toLocaleString()}
+                  </td>
+                  <td className="whitespace-nowrap px-2 py-1.5 text-right">
+                    ~{skillDoc.estimatedTokens.toLocaleString()}
+                  </td>
+                </tr>
+                {Object.entries(scriptOutputs).map(([name, metric]) => (
+                  <tr key={name}>
+                    <td className="px-2 py-1.5 break-all">scripts/{name}</td>
+                    <td className="whitespace-nowrap px-2 py-1.5 text-right">
+                      {metric.bytes.toLocaleString()}
+                    </td>
+                    <td className="whitespace-nowrap px-2 py-1.5 text-right">
+                      ~{metric.estimatedTokens.toLocaleString()}
+                    </td>
+                  </tr>
+                ))}
+                {Object.entries(referenceDocs ?? {}).map(([name, metric]) => (
+                  <tr key={name}>
+                    <td className="px-2 py-1.5 break-all">
+                      {name} (on-demand)
+                    </td>
+                    <td className="whitespace-nowrap px-2 py-1.5 text-right">
+                      {metric.bytes.toLocaleString()}
+                    </td>
+                    <td className="whitespace-nowrap px-2 py-1.5 text-right">
+                      ~{metric.estimatedTokens.toLocaleString()}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
+
+        <p className="text-[13px] text-slate-300">
           Note: {benchmark.tokenEstimationMethod}. Excludes target-repo file
           reads, <code className="font-mono">git diff</code>, and chat prose.
         </p>
@@ -212,27 +245,27 @@ export function TokenBenchmarkCard({ benchmark }: TokenBenchmarkCardProps) {
 
       {/* Copyable Exact CLI Command */}
       <div className="mt-4 space-y-1.5">
-        <div className="flex items-center justify-between text-[11px] text-slate-400">
+        <div className="flex items-center justify-between text-[13px] text-slate-300">
           <span>Exact Low-Token CLI Command</span>
           <button
             type="button"
             onClick={handleCopy}
-            className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-slate-300 transition hover:bg-[#1F2937] hover:text-white cursor-pointer"
+            className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-slate-200 transition hover:bg-[#1F2937] hover:text-white cursor-pointer"
           >
             {copied ? (
               <>
-                <Check className="h-3 w-3 text-[#10B981]" />
+                <Check className="h-3.5 w-3.5 text-[#10B981]" />
                 Copied
               </>
             ) : (
               <>
-                <Copy className="h-3 w-3" />
+                <Copy className="h-3.5 w-3.5" />
                 Copy
               </>
             )}
           </button>
         </div>
-        <div className="overflow-x-auto rounded-lg border border-[#1F2937] bg-[#0B0F19] px-3 py-2 font-mono text-[11px] text-indigo-200">
+        <div className="rounded-lg border border-[#1F2937] bg-[#0B0F19] px-3 py-2 font-mono text-[13px] text-indigo-200 whitespace-pre-wrap break-words">
           {benchmark.cliCommand}
         </div>
       </div>

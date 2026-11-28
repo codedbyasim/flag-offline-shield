@@ -52,14 +52,14 @@ export class DemoErrorBoundary extends React.Component<
                 <p className="text-sm font-semibold text-red-200">
                   {this.state.errorName}
                 </p>
-                <span className="rounded bg-[#EF4444]/20 px-2 py-0.5 font-mono text-[11px] font-medium text-red-300">
+                <span className="rounded bg-[#EF4444]/20 px-2 py-0.5 font-mono text-[13px] font-medium text-red-200">
                   ERROR BOUNDARY
                 </span>
               </div>
-              <p className="font-mono text-xs text-red-300/90 break-words">
+              <p className="font-mono text-[13px] text-red-200 break-words">
                 {this.state.errorMessage}
               </p>
-              <div className="rounded bg-[#0B0F19]/80 px-3 py-2 font-mono text-[11px] text-slate-400">
+              <div className="rounded bg-[#0B0F19]/80 px-3 py-2 font-mono text-[13px] text-slate-300 break-all">
                 <div>Endpoint: {this.props.apiUrl}</div>
               </div>
               <button
@@ -71,7 +71,7 @@ export class DemoErrorBoundary extends React.Component<
                     errorMessage: "",
                   })
                 }
-                className="inline-flex items-center gap-1.5 rounded-md border border-red-400/30 bg-red-500/10 px-2.5 py-1 text-xs font-medium text-red-200 transition hover:bg-red-500/20"
+                className="inline-flex items-center gap-1.5 rounded-md border border-red-400/30 bg-red-500/10 px-2.5 py-1 text-[13px] font-medium text-red-200 transition hover:bg-red-500/20"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 Retry Render

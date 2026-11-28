@@ -1,6 +1,6 @@
 {
   "status": "measured",
-  "generatedAt": "2026-11-28T07:58:18.870Z",
+  "generatedAt": "2026-11-28T08:04:28.956Z",
   "measurementSource": "live-flagsmith-cli",
   "tokenEstimationMethod": "ceil(utf8Bytes / 4) — byte-length heuristic estimate, not an exact model tokenizer count",
   "flagCount": 3,
@@ -33,7 +33,7 @@
       "estimatedTokens": 46
     },
     "check-drift.mjs": {
-      "bytes": 1005,
+      "bytes": 1006,
       "estimatedTokens": 252
     },
     "bake-snapshot.mjs": {
@@ -58,11 +58,11 @@
       "target repository source file reads and git diff output (varies by target repo)",
       "interactive agent/user chat messages"
     ],
-    "totalBytes": 8309,
+    "totalBytes": 8310,
     "totalEstimatedTokens": 2078
   },
   "withAllReferencesTotal": {
-    "totalBytes": 13497,
+    "totalBytes": 13498,
     "totalEstimatedTokens": 3375
   }
 }
