@@ -409,7 +409,7 @@ export function SplitComparisonHero({
           )}`}
         >
           <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
-            <div className="flex min-w-0 flex-1 items-start gap-2.5">
+            <div className="flex min-w-[240px] flex-1 items-start gap-2.5">
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#EF4444]/15 text-[#EF4444]">
                 <ShieldAlert className="h-4 w-4" />
               </div>
@@ -464,7 +464,7 @@ export function SplitComparisonHero({
           )}`}
         >
           <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
-            <div className="flex min-w-0 flex-1 items-start gap-2.5">
+            <div className="flex min-w-[240px] flex-1 items-start gap-2.5">
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#10B981]/15 text-[#10B981]">
                 <ShieldCheck className="h-4 w-4" />
               </div>
