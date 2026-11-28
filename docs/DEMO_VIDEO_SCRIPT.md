@@ -16,7 +16,7 @@
 ## Shot-by-Shot Script
 
 ### 0:00 – 0:20 | The Problem (Hook)
-- **Visual:** Show `src/checkout.ts` and stale `public/flags.json` in `flag-offline-shield-sample-app` (`live-demo-run`), and run `npm test` (`test/outage-smoke.mjs`) showing it **fails (`exit 1`)** with `TypeError: fetch failed` against `http://127.0.0.1:1/api/v1/`.
+- **Visual:** Show `src/checkout.ts` and stale `public/flags.json` in `flag-offline-shield-sample-app` (`live-demo-run`), and run `npm test` (`test/outage-smoke.mjs`) showing it **fails (`exit 1`)** with `TypeError: fetch failed` (`connect ECONNREFUSED 127.0.0.1:59999`) against `http://127.0.0.1:59999/api/v1/`.
 - **Narration:**  
   *"Feature flags make rollouts safer—until the Flagsmith API or a user's network drops and nobody wired `defaultFlags`, handled `init()` network rejections, kept `public/flags.json` in sync, or tested the outage path. I built **Flag Offline Shield**: a portable Flagsmith Agent Skill with a TypeScript AST scanner, two human approval gates, and a standalone outage verifier."*
 
@@ -38,14 +38,14 @@
 ### 1:15 – 2:00 | Interactive Control Room & Honest Measurements (Track 02 + Track 04)
 - **Visual:** Switch to `http://localhost:3000`:
   1. Show both cards rendering the exact same `CheckoutPromoView` component with `SDK: SERVER` badges while online.
-  2. Toggle **"Simulate Flagsmith API Outage"** -> endpoint switches to `http://127.0.0.1:1/api/v1/`:
+  2. Toggle **"Simulate Flagsmith API Outage"** -> endpoint switches to `http://127.0.0.1:59999/api/v1/`:
      - **Left card (no `defaultFlags`):** badge updates from real SDK state to `SDK: NONE (FAILED)` with the real network error and unavailable flags.
      - **Right card (hydrated `defaultFlags` from `public/flags.json`):** badge updates from real SDK state to `SDK: DEFAULT_FLAGS` and continues serving `FLASH20`, `20%`, and `AI Checkout Assistant` from the baked snapshot.
-  3. Scroll to **Measured Payload & Token Estimates** card: highlight real measured numbers (`828 B -> 184 B` for `3` live flags, `77.8%` CLI byte reduction; `SKILL.md` is `5,683 B` / `~1,421` est. tokens; `SKILL.md` + 4 script outputs total `8,239 B` / `~2,060` est. tokens; with all on-demand `references/*` loaded total is `13,423 B` / `~3,356` est. tokens using `bytes/4`, excluding target-repo reads and `git diff`).
+  3. Scroll to **Measured Payload & Token Estimates** card: highlight real measured numbers (`828 B -> 184 B` for `3` live flags, `77.8%` CLI byte reduction; `SKILL.md` is `5,687 B` / `~1,422` est. tokens; `SKILL.md` + 4 script outputs total `8,309 B` / `~2,078` est. tokens; with all on-demand `references/*` loaded total is `13,497 B` / `~3,375` est. tokens using `bytes/4`, excluding target-repo reads and `git diff`).
 
 ### 2:00 – 2:30 | Automated Tests & Green GitHub Actions CI
 - **Visual:** Switch briefly to terminal and GitHub:
-  1. Run `npm test` in `flag-offline-shield` showing `31/31` tests passing across 5 files (`outage-resilience`, `drift-scanner` with `8` AST fixtures + self-scan + `--src` + patched-fixture outage runtime test, `cli-integration` exit-0 failure guards, `skill-portability`, `sync-snapshot-safety`).
+  1. Run `npm test` in `flag-offline-shield` showing `37/37` tests passing across 6 files (`pr-command`, `sync-snapshot-safety`, `outage-resilience`, `skill-portability`, `drift-scanner` with `8` AST fixtures + self-scan + `--src` + patched-fixture outage runtime test, `cli-integration` exit-0 failure guards).
   2. Show the green GitHub Actions run (`Flagsmith/setup-cli@v1`) and the newly opened live PR on `flag-offline-shield-sample-app`.
 - **Narration:**  
   *"Every claim is backed by real CLI queries, real `flagsmith/isomorphic` network tests with a local positive control, and a green CI pipeline. Copy `skills/flag-offline-shield/` into any JS/TS repo to harden your Flagsmith flags in minutes. Thanks for watching!"*

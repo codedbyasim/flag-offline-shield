@@ -283,7 +283,7 @@ describe("TypeScript AST Drift & Fallback Scanner (check-drift.mjs)", () => {
     ).toBe(true);
   });
 
-  it("patched fixture (fixtures/patched-app/src/client.ts) passes scanner AND resolves with default values against http://127.0.0.1:1/api/v1/", async () => {
+  it("patched fixture (fixtures/patched-app/src/client.ts) passes scanner AND resolves with default values against http://127.0.0.1:59999/api/v1/", async () => {
     const patchedFile = path.join(
       ROOT_DIR,
       "fixtures",
@@ -311,7 +311,7 @@ describe("TypeScript AST Drift & Fallback Scanner (check-drift.mjs)", () => {
     const client = await initPatchedClient(
       "outage-test-env",
       defaultFlags,
-      "http://127.0.0.1:1/api/v1/"
+      "http://127.0.0.1:59999/api/v1/"
     );
 
     expect(client.loadingState?.source).toBe("DEFAULT_FLAGS");

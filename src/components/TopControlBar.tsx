@@ -1,15 +1,18 @@
 "use client";
 
 import { ShieldCheck, Wifi, WifiOff } from "lucide-react";
+import type { ApiConnectionStatus } from "@/lib/flagsmith-clients";
 
 interface TopControlBarProps {
   simulateOutage: boolean;
   onToggleOutage: (next: boolean) => void;
+  apiStatus: ApiConnectionStatus;
 }
 
 export function TopControlBar({
   simulateOutage,
   onToggleOutage,
+  apiStatus,
 }: TopControlBarProps) {
   return (
     <header className="sticky top-0 z-30 border-b border-[#1F2937] bg-[#0B0F19]/90 backdrop-blur-md">
@@ -36,7 +39,36 @@ export function TopControlBar({
 
         {/* Center: Live Connection Status Pill */}
         <div className="flex items-center justify-start lg:justify-center">
-          {simulateOutage ? (
+          {apiStatus === "CHECKING" && (
+            <div
+              role="status"
+              className="inline-flex items-center gap-2 rounded-full border border-slate-600/50 bg-slate-800/70 px-3.5 py-1.5 text-xs font-semibold tracking-wide text-slate-200"
+            >
+              <span className="h-2 w-2 animate-pulse rounded-full bg-indigo-400" />
+              FLAGSMITH API: CHECKING
+            </div>
+          )}
+          {apiStatus === "ONLINE" && (
+            <div
+              role="status"
+              className="inline-flex items-center gap-2 rounded-full border border-[#10B981]/40 bg-[#10B981]/15 px-3.5 py-1.5 text-xs font-semibold tracking-wide text-emerald-300"
+            >
+              <span className="h-2 w-2 rounded-full bg-[#10B981]" />
+              <Wifi className="h-3.5 w-3.5" />
+              FLAGSMITH API: ONLINE
+            </div>
+          )}
+          {apiStatus === "UNREACHABLE" && (
+            <div
+              role="status"
+              className="inline-flex items-center gap-2 rounded-full border border-[#EF4444]/40 bg-[#EF4444]/15 px-3.5 py-1.5 text-xs font-semibold tracking-wide text-red-300"
+            >
+              <span className="h-2 w-2 rounded-full bg-[#EF4444]" />
+              <WifiOff className="h-3.5 w-3.5" />
+              FLAGSMITH API: UNREACHABLE
+            </div>
+          )}
+          {apiStatus === "SIMULATED_OUTAGE" && (
             <div
               role="status"
               className="inline-flex items-center gap-2 rounded-full border border-[#EF4444]/40 bg-[#EF4444]/15 px-3.5 py-1.5 text-xs font-semibold tracking-wide text-red-300"
@@ -47,15 +79,6 @@ export function TopControlBar({
               </span>
               <WifiOff className="h-3.5 w-3.5" />
               FLAGSMITH API: SIMULATED OUTAGE
-            </div>
-          ) : (
-            <div
-              role="status"
-              className="inline-flex items-center gap-2 rounded-full border border-[#10B981]/40 bg-[#10B981]/15 px-3.5 py-1.5 text-xs font-semibold tracking-wide text-emerald-300"
-            >
-              <span className="h-2 w-2 rounded-full bg-[#10B981]" />
-              <Wifi className="h-3.5 w-3.5" />
-              FLAGSMITH API: ONLINE
             </div>
           )}
         </div>

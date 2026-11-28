@@ -2,7 +2,7 @@ import { createFlagsmithInstance, FlagSource } from "flagsmith/isomorphic";
 import type { IFlagsmith, IFlags } from "flagsmith/types";
 import type { OfflineFlagEntry } from "./types";
 
-export const UNREACHABLE_API_URL = "http://127.0.0.1:1/api/v1/";
+export const UNREACHABLE_API_URL = "http://127.0.0.1:59999/api/v1/";
 export const LIVE_API_URL =
   process.env.NEXT_PUBLIC_FLAGSMITH_API_URL ||
   "https://edge.api.flagsmith.com/api/v1/";
@@ -12,6 +12,12 @@ export const CLIENT_ENVIRONMENT_KEY =
 
 export type EvalSource = "live" | "offline-default" | "cached" | "failed";
 
+export type ApiConnectionStatus =
+  | "CHECKING"
+  | "ONLINE"
+  | "UNREACHABLE"
+  | "SIMULATED_OUTAGE";
+
 export interface SdkEvalResult {
   instance: IFlagsmith;
   source: EvalSource;
@@ -19,6 +25,27 @@ export interface SdkEvalResult {
   apiUrl: string;
   latencyMs: number;
   errorMessage?: string;
+}
+
+export function deriveApiConnectionStatus(params: {
+  simulateOutage: boolean;
+  loading: boolean;
+  unprotectedResult: SdkEvalResult | null;
+}): ApiConnectionStatus {
+  const { simulateOutage, loading, unprotectedResult } = params;
+  if (loading || !unprotectedResult) {
+    return "CHECKING";
+  }
+  if (simulateOutage) {
+    return "SIMULATED_OUTAGE";
+  }
+  if (
+    unprotectedResult.sdkSource === FlagSource.SERVER &&
+    !unprotectedResult.errorMessage
+  ) {
+    return "ONLINE";
+  }
+  return "UNREACHABLE";
 }
 
 function formatError(err: unknown): string {

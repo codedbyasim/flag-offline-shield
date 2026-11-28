@@ -25,6 +25,10 @@ import { DemoErrorBoundary } from "./DemoErrorBoundary";
 interface SplitComparisonHeroProps {
   simulateOutage: boolean;
   offlineFlags: Record<string, OfflineFlagEntry>;
+  onUnprotectedStateChange?: (state: {
+    loading: boolean;
+    result: SdkEvalResult | null;
+  }) => void;
 }
 
 function getSourceBadge(result: SdkEvalResult): {
@@ -174,6 +178,7 @@ function CheckoutPromoView({
 export function SplitComparisonHero({
   simulateOutage,
   offlineFlags,
+  onUnprotectedStateChange,
 }: SplitComparisonHeroProps) {
   const [vulnerableResult, setVulnerableResult] =
     useState<SdkEvalResult | null>(null);
@@ -187,6 +192,7 @@ export function SplitComparisonHero({
   useEffect(() => {
     let active = true;
     setLoading(true);
+    onUnprotectedStateChange?.({ loading: true, result: null });
 
     Promise.all([
       initVulnerableFlagsmith(activeEndpoint),
@@ -196,12 +202,13 @@ export function SplitComparisonHero({
       setVulnerableResult(vuln);
       setShieldedResult(shielded);
       setLoading(false);
+      onUnprotectedStateChange?.({ loading: false, result: vuln });
     });
 
     return () => {
       active = false;
     };
-  }, [activeEndpoint, offlineFlags]);
+  }, [activeEndpoint, offlineFlags, onUnprotectedStateChange]);
 
   const vulnBadge = vulnerableResult ? getSourceBadge(vulnerableResult) : null;
   const shieldBadge = shieldedResult ? getSourceBadge(shieldedResult) : null;

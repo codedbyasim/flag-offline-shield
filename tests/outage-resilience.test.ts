@@ -3,10 +3,13 @@ import type { AddressInfo } from "node:net";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { createFlagsmithInstance, FlagSource } from "flagsmith/isomorphic";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  deriveApiConnectionStatus,
   initShieldedFlagsmith,
   initVulnerableFlagsmith,
+  type SdkEvalResult,
   UNREACHABLE_API_URL,
 } from "@/lib/flagsmith-clients";
 import type { AuditReport, OfflineSnapshot } from "@/lib/types";
@@ -127,8 +130,9 @@ describe("Flagsmith Outage Resilience (flagsmith/isomorphic: live mock control v
     expect(result.errorMessage).toBeDefined();
     // Prove we got a real Node fetch/network error, NOT browser-only XMLHttpRequest error
     expect(result.errorMessage).not.toMatch(/XMLHttpRequest/i);
+    expect(result.errorMessage).not.toMatch(/bad port/i);
     expect(result.errorMessage).toMatch(
-      /fetch failed|ECONNREFUSED|bad port|network/i
+      /fetch failed|ECONNREFUSED|network/i
     );
 
     expect(result.instance.hasFeature("checkout_promo_banner")).toBe(false);
@@ -150,8 +154,9 @@ describe("Flagsmith Outage Resilience (flagsmith/isomorphic: live mock control v
     expect(result.sdkSource).toBe("DEFAULT_FLAGS");
     expect(result.errorMessage).toBeDefined();
     expect(result.errorMessage).not.toMatch(/XMLHttpRequest/i);
+    expect(result.errorMessage).not.toMatch(/bad port/i);
     expect(result.errorMessage).toMatch(
-      /fetch failed|ECONNREFUSED|bad port|network/i
+      /fetch failed|ECONNREFUSED|network/i
     );
 
     expect(result.instance.hasFeature("checkout_promo_banner")).toBe(
@@ -166,6 +171,133 @@ describe("Flagsmith Outage Resilience (flagsmith/isomorphic: live mock control v
     expect(result.instance.hasFeature("ai_checkout_assistant")).toBe(
       snapshot.flags.ai_checkout_assistant.enabled
     );
+  });
+
+  it("default UNREACHABLE_API_URL fails with ECONNREFUSED (not bad port)", async () => {
+    expect(UNREACHABLE_API_URL).toBe("http://127.0.0.1:59999/api/v1/");
+
+    const rawClient = createFlagsmithInstance();
+    let rawError: unknown = null;
+    try {
+      await rawClient.init({
+        environmentID: "test-env-key",
+        api: UNREACHABLE_API_URL,
+        enableLogs: false,
+        onError: (err) => {
+          rawError = err;
+        },
+      });
+    } catch (err) {
+      rawError = err;
+    }
+
+    const effectiveRaw = rawError ?? rawClient.loadingState?.error;
+    expect(effectiveRaw).toBeInstanceOf(Error);
+    const cause = (effectiveRaw as Error & { cause?: { code?: string; message?: string } })?.cause;
+    expect(cause?.code).toBe("ECONNREFUSED");
+    expect(cause?.message ?? "").not.toMatch(/bad port/i);
+
+    const vulnResult = await initVulnerableFlagsmith(
+      UNREACHABLE_API_URL,
+      "test-env-key"
+    );
+    expect(vulnResult.errorMessage).toMatch(/ECONNREFUSED/i);
+    expect(vulnResult.errorMessage).not.toMatch(/bad port/i);
+
+    const shieldedResult = await initShieldedFlagsmith(
+      UNREACHABLE_API_URL,
+      snapshot.flags,
+      "test-env-key"
+    );
+    expect(shieldedResult.errorMessage).toMatch(/ECONNREFUSED/i);
+    expect(shieldedResult.errorMessage).not.toMatch(/bad port/i);
+  });
+});
+
+describe("deriveApiConnectionStatus", () => {
+  const fakeInstance = createFlagsmithInstance();
+
+  function makeResult(overrides: Partial<SdkEvalResult>): SdkEvalResult {
+    return {
+      instance: fakeInstance,
+      source: "live",
+      sdkSource: FlagSource.SERVER,
+      apiUrl: "https://edge.api.flagsmith.com/api/v1/",
+      latencyMs: 12,
+      ...overrides,
+    };
+  }
+
+  it("returns CHECKING while loading or before a result arrives", () => {
+    expect(
+      deriveApiConnectionStatus({
+        simulateOutage: false,
+        loading: true,
+        unprotectedResult: null,
+      })
+    ).toBe("CHECKING");
+    expect(
+      deriveApiConnectionStatus({
+        simulateOutage: true,
+        loading: true,
+        unprotectedResult: makeResult({ source: "failed", sdkSource: FlagSource.NONE }),
+      })
+    ).toBe("CHECKING");
+    expect(
+      deriveApiConnectionStatus({
+        simulateOutage: false,
+        loading: false,
+        unprotectedResult: null,
+      })
+    ).toBe("CHECKING");
+  });
+
+  it("returns ONLINE only when sdkSource is SERVER with no error", () => {
+    expect(
+      deriveApiConnectionStatus({
+        simulateOutage: false,
+        loading: false,
+        unprotectedResult: makeResult({ sdkSource: FlagSource.SERVER }),
+      })
+    ).toBe("ONLINE");
+  });
+
+  it("returns UNREACHABLE when toggle is off and the unprotected client failed", () => {
+    expect(
+      deriveApiConnectionStatus({
+        simulateOutage: false,
+        loading: false,
+        unprotectedResult: makeResult({
+          source: "failed",
+          sdkSource: FlagSource.NONE,
+          errorMessage: "fetch failed (connect ECONNREFUSED 127.0.0.1:59999)",
+        }),
+      })
+    ).toBe("UNREACHABLE");
+    expect(
+      deriveApiConnectionStatus({
+        simulateOutage: false,
+        loading: false,
+        unprotectedResult: makeResult({
+          sdkSource: FlagSource.SERVER,
+          errorMessage: "unexpected error",
+        }),
+      })
+    ).toBe("UNREACHABLE");
+  });
+
+  it("returns SIMULATED_OUTAGE when toggle is on and finished loading", () => {
+    expect(
+      deriveApiConnectionStatus({
+        simulateOutage: true,
+        loading: false,
+        unprotectedResult: makeResult({
+          source: "failed",
+          sdkSource: FlagSource.NONE,
+          errorMessage: "fetch failed (connect ECONNREFUSED 127.0.0.1:59999)",
+        }),
+      })
+    ).toBe("SIMULATED_OUTAGE");
   });
 });
 

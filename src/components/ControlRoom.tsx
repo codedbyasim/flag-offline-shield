@@ -1,6 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import {
+  deriveApiConnectionStatus,
+  type SdkEvalResult,
+} from "@/lib/flagsmith-clients";
 import type {
   AuditReport,
   OfflineSnapshot,
@@ -27,6 +31,16 @@ export function ControlRoom({
   const [auditLoading, setAuditLoading] = useState(false);
   const [snapshot, setSnapshot] = useState<OfflineSnapshot>(initialSnapshot);
   const [benchmark] = useState<TokenBenchmarkData | null>(initialBenchmark);
+  const [unprotectedSdkState, setUnprotectedSdkState] = useState<{
+    loading: boolean;
+    result: SdkEvalResult | null;
+  }>({ loading: true, result: null });
+
+  const apiStatus = deriveApiConnectionStatus({
+    simulateOutage,
+    loading: unprotectedSdkState.loading,
+    unprotectedResult: unprotectedSdkState.result,
+  });
 
   const runAudit = useCallback(async (mode: "live" | "fixture") => {
     setAuditLoading(true);
@@ -100,12 +114,14 @@ export function ControlRoom({
       <TopControlBar
         simulateOutage={simulateOutage}
         onToggleOutage={setSimulateOutage}
+        apiStatus={apiStatus}
       />
 
       <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 lg:py-8">
         <SplitComparisonHero
           simulateOutage={simulateOutage}
           offlineFlags={snapshot.flags}
+          onUnprotectedStateChange={setUnprotectedSdkState}
         />
 
         <DriftDiffViewer

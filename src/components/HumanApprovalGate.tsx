@@ -10,6 +10,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import type { AuditReport } from "@/lib/types";
+import { buildSnapshotSyncPrCommand } from "@/lib/pr-command";
 
 interface HumanApprovalGateProps {
   report: AuditReport | null;
@@ -31,13 +32,10 @@ export function HumanApprovalGate({
   const unprotectedCalls = report?.unprotectedCalls ?? [];
   const unprotectedInits = report?.unprotectedInits ?? [];
 
-  const prCommand = [
-    "git checkout -b chore/flag-offline-shield-sync",
-    "flagsmith eval --js > public/flags.json.tmp && mv public/flags.json.tmp public/flags.json",
-    "git add public/flags.json src/",
-    'git commit -m "chore(flags): sync offline defaults & harden fallbacks"',
-    `gh pr create --title "chore(flags): sync offline defaults & harden Flagsmith fallbacks" --body "Synced ${report?.summary.liveFlags ?? 0} live flags, resolved ${report?.summary.drifted ?? 0} drift items."`,
-  ].join(" && \\\n  ");
+  const prCommand = buildSnapshotSyncPrCommand({
+    liveFlags: report?.summary.liveFlags ?? 0,
+    drifted: report?.summary.drifted ?? 0,
+  });
 
   async function handleApproveAndSync() {
     setSyncing(true);
@@ -199,7 +197,7 @@ export function HumanApprovalGate({
                 )}
               </button>
             </div>
-            <pre className="overflow-x-auto font-mono text-[11px] leading-relaxed text-slate-300">
+            <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-slate-300">
               {prCommand}
             </pre>
           </div>
