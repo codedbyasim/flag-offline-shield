@@ -9,77 +9,19 @@ Flag Offline Shield has two main parts plus a GitHub Actions workflow:
 ## System Architecture
 
 ```mermaid
-flowchart LR
-    subgraph Skill["Portable Skill (skills/flag-offline-shield)"]
-        Agent["Coding Agent"]
-        CD["check-drift.mjs"]
-        BS["bake-snapshot.mjs"]
-        VO["verify-outage.mjs"]
-        GH["gh pr create"]
-    end
-
-    subgraph Target["Target JS/TS Repo"]
-        Src["src/ (Flagsmith SDK code)"]
-        Snap["public/flags.json"]
-        Smoke["App outage smoke command"]
-    end
-
-    subgraph Flagsmith["Flagsmith Platform & CLI"]
-        CLI["@flagsmith/cli"]
-        MgmtAPI["Flagsmith Management API"]
-        SdkAPI["Flagsmith SDK API"]
-    end
-
-    subgraph ControlRoom["Control Room (Next.js 15)"]
-        UI["Browser UI (flagsmith/isomorphic)"]
-        ApiAudit["GET /api/audit"]
-        ApiSync["POST /api/sync-snapshot (local dev only)"]
-        ApiBench["GET /api/benchmark & SSR page.tsx"]
-        BenchJson["docs/token-benchmark.json"]
-    end
-
-    subgraph CI["CI & GitHub"]
-        GHA["GitHub Actions (Flagsmith/setup-cli@v1)"]
-        PR["GitHub Pull Request"]
-    end
-
-    Agent --> CD
-    Agent --> BS
-    Agent --> VO
-    Agent --> GH
-
-    CD -->|"flag list --json --jq"| CLI
-    CD -->|"AST scan"| Src
-    CD -->|"compare snapshot"| Snap
-
-    BS -->|"eval --js"| CLI
-    BS -->|"atomic write"| Snap
-
-    VO -->|"AST & coverage scan"| Src
-    VO -->|"read defaults"| Snap
-    VO -->|"--smoke"| Smoke
-    Smoke --> Src
-
-    CLI -->|"Management API"| MgmtAPI
-    CLI -->|"SDK API"| SdkAPI
-    Src -->|"runtime init / flags"| SdkAPI
-    Src -->|"relative import defaultFlags"| Snap
-
-    UI -->|"live or 127.0.0.1:59999"| SdkAPI
-    UI -->|"defaultFlags"| Snap
-    UI --> ApiAudit
-    UI --> ApiSync
-    UI --> ApiBench
-    ApiAudit --> CD
-    ApiSync -->|"flagsmith eval --js"| CLI
-    ApiSync -->|"atomic write"| Snap
-    ApiBench --> BenchJson
-
-    GHA -->|"--fail-on-findings"| CD
-    GHA -->|"--smoke"| VO
-    GHA -->|"workflow_dispatch"| BS
-    GHA -->|"open PR"| PR
-    GH --> PR
+flowchart TD
+    Agent["Coding agent + SKILL.md"] --> Scripts["Skill scripts<br/>check-drift, bake-snapshot, verify-outage"]
+    Room["Control Room<br/>(Next.js 15)"] -->|"audit"| Scripts
+    Room -->|"local sync"| CLI
+    CI["GitHub Actions"] --> Scripts
+    Scripts -->|"flag list, eval"| CLI["Flagsmith CLI"]
+    CLI --> API["Flagsmith APIs<br/>Management and SDK"]
+    Scripts -->|"scan"| Code["App source"]
+    Scripts -->|"write and check"| Snap["public/flags.json"]
+    Code -->|"defaultFlags"| Snap
+    Code -->|"SDK at runtime"| API
+    Agent -->|"after Gate 2"| PR["GitHub pull request"]
+    CI -->|"manual dispatch"| PR
 ```
 
 ## Components

@@ -45,7 +45,8 @@ flowchart TD
 Copy the self-contained skill folder into your target repository:
 
 ```bash
-cp -r skills/flag-offline-shield /path/to/your-repo/.agents/skills/flag-offline-shield
+mkdir -p /path/to/your-repo/.agents/skills
+cp -r skills/flag-offline-shield /path/to/your-repo/.agents/skills/
 ```
 
 **Requirements:**
@@ -55,6 +56,11 @@ cp -r skills/flag-offline-shield /path/to/your-repo/.agents/skills/flag-offline-
 
 **Example agent request:**
 > Use `.agents/skills/flag-offline-shield` to audit `./src` against `./public/flags.json`, stop at the approval gates, bake updated defaults, patch missing fallbacks, and run `verify-outage.mjs --smoke "npm test"`.
+
+### Try it on the sample app
+
+Companion repo: https://github.com/codedbyasim/flag-offline-shield-sample-app  
+It is deliberately left unpatched (stale `public/flags.json`, unprotected SDK usage), so `npm test` fails with exit 1 before the skill runs. Use the `live-demo-run` branch for a fresh run.
 
 ---
 
@@ -159,9 +165,9 @@ Measured by `npm run benchmark:tokens` against the live 3-flag Flagsmith project
 | `scripts/bake-snapshot.mjs` output | `226` B | `~57` |
 | `scripts/verify-outage.mjs` output | `756` B | `~189` |
 | **`SKILL.md` + 3 Workflow Script Outputs Total** | **`8,029` B** | **`~2,008`** |
-| `references/scanner-limitations.md` (on-demand) | `3,890` B | `~973` |
+| `references/scanner-limitations.md` (on-demand) | `3,870` B | `~968` |
 | `references/troubleshooting-and-rollback.md` (on-demand) | `2,546` B | `~637` |
-| **`SKILL.md` + All References + 3 Workflow Scripts Total** | **`14,465` B** | **`~3,617`** |
+| **`SKILL.md` + All References + 3 Workflow Scripts Total** | **`14,445` B** | **`~3,612`** |
 | `scripts/audit-flags.sh` output *(optional, not in totals)* | `184` B | `~46` |
 
 ---
@@ -180,6 +186,6 @@ See [skills/flag-offline-shield/references/scanner-limitations.md](skills/flag-o
 
 ## AI Assistance Used & License
 
-Developed with assistance from Google Antigravity / Gemini for scaffolding, AST scanner hardening, test suites, UI components, and documentation. All CLI commands, tests, builds, benchmarks, and workflows were run and verified against real binaries and live Flagsmith endpoints.
+Developed with assistance from Google Antigravity / Gemini for scaffolding, AST scanner hardening, test suites, UI components, and documentation. Tests, typecheck, lint, build, `check-drift.mjs`, `verify-outage.mjs --smoke`, and `npm run benchmark:tokens` were run locally; the audit script and token benchmark used a live Flagsmith project.
 
 **License:** MIT — see [LICENSE](LICENSE).
