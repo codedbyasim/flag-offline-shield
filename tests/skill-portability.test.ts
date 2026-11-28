@@ -163,7 +163,7 @@ export async function boot() {
     expect(missingSrcRes.status).not.toBe(0);
     expect(missingSrcRes.stderr).toMatch(/--src.*required/i);
 
-    // 3. Patch app.ts to pass defaultFlags -> verify-outage.mjs MUST pass
+    // 3. Patch app.ts with defaultFlags ONLY (no try/catch) -> verify-outage.mjs MUST STILL FAIL
     fs.writeFileSync(
       path.join(isolatedRepoDir, "src", "app.ts"),
       `import { createFlagsmithInstance } from "flagsmith/isomorphic";
@@ -175,6 +175,47 @@ export async function boot() {
     api: "https://edge.api.flagsmith.com/api/v1/",
     defaultFlags: snapshot.flags,
   });
+  return client.getValue("checkout_promo_banner") ?? "";
+}
+`,
+      "utf8"
+    );
+
+    const noCatchRes = spawnSync(
+      process.execPath,
+      [
+        path.join(copiedSkillDir, "scripts", "verify-outage.mjs"),
+        "--src",
+        "./src",
+        "--snapshot",
+        "./public/flags.json",
+      ],
+      { cwd: isolatedRepoDir, encoding: "utf8" }
+    );
+    expect(noCatchRes.status).not.toBe(0);
+    const noCatchReport = JSON.parse(noCatchRes.stdout);
+    expect(noCatchReport.passed).toBe(false);
+    expect(noCatchReport.appCodeScan.unprotectedInits).toHaveLength(1);
+    expect(noCatchReport.appCodeScan.unprotectedInits[0].reason).toMatch(
+      /try\/catch|\.catch\(\)/i
+    );
+
+    // 4. Patch app.ts with defaultFlags AND try/catch -> verify-outage.mjs MUST PASS
+    fs.writeFileSync(
+      path.join(isolatedRepoDir, "src", "app.ts"),
+      `import { createFlagsmithInstance } from "flagsmith/isomorphic";
+import snapshot from "../public/flags.json" with { type: "json" };
+export async function boot() {
+  const client = createFlagsmithInstance();
+  try {
+    await client.init({
+      environmentID: "env-key",
+      api: "https://edge.api.flagsmith.com/api/v1/",
+      defaultFlags: snapshot.flags,
+    });
+  } catch {
+    // defaultFlags remain active on outage
+  }
   return client.getValue("checkout_promo_banner") ?? "";
 }
 `,

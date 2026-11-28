@@ -3,7 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import type { AuditReport } from "@/lib/types";
+import type { IFlags } from "flagsmith/types";
+import type { AuditReport, OfflineSnapshot } from "@/lib/types";
+import { initPatchedClient } from "../fixtures/patched-app/src/client";
 
 const ROOT_DIR = process.cwd();
 const CHECK_DRIFT = path.join(
@@ -256,5 +258,74 @@ describe("TypeScript AST Drift & Fallback Scanner (check-drift.mjs)", () => {
     } finally {
       fs.rmSync(emptyDir, { recursive: true, force: true });
     }
+  });
+
+  it("fixture 8: reports awaited/returned init() with defaultFlags lacking non-rethrowing try/catch or .catch()", () => {
+    const report = runScannerOn(
+      path.join(
+        ROOT_DIR,
+        "fixtures",
+        "scanner-cases",
+        "init-rejection-handling.ts"
+      )
+    );
+
+    expect(report.summary.totalInits).toBe(8);
+    expect(report.summary.unprotectedInits).toBe(5);
+    expect(report.unprotectedInits).toHaveLength(5);
+
+    const lines = report.unprotectedInits.map((i) => i.line);
+    // Lines 10 (awaited without handling), 18 (try/finally), 29 (rethrowing catch),
+    // 39 (returned without catch), 46 (returned inside sync try/catch)
+    expect(lines).toEqual([10, 18, 29, 39, 46]);
+    expect(
+      report.unprotectedInits.every((i) => /try\/catch|\.catch\(\)/i.test(i.reason))
+    ).toBe(true);
+  });
+
+  it("patched fixture (fixtures/patched-app/src/client.ts) passes scanner AND resolves with default values against http://127.0.0.1:1/api/v1/", async () => {
+    const patchedFile = path.join(
+      ROOT_DIR,
+      "fixtures",
+      "patched-app",
+      "src",
+      "client.ts"
+    );
+    const report = runScannerOn(patchedFile);
+    expect(report.summary.totalInits).toBe(1);
+    expect(report.summary.unprotectedInits).toBe(0);
+
+    const liveSnapshot = JSON.parse(
+      fs.readFileSync(path.join(ROOT_DIR, "public", "flags.json"), "utf8")
+    ) as OfflineSnapshot;
+    const defaultFlags: IFlags = {};
+    for (const [k, v] of Object.entries(liveSnapshot.flags)) {
+      defaultFlags[k] = {
+        id: v.id ?? 0,
+        enabled: Boolean(v.enabled),
+        value: v.value,
+      };
+    }
+
+    // Must resolve (NOT reject) against dead endpoint and serve baked defaults
+    const client = await initPatchedClient(
+      "outage-test-env",
+      defaultFlags,
+      "http://127.0.0.1:1/api/v1/"
+    );
+
+    expect(client.loadingState?.source).toBe("DEFAULT_FLAGS");
+    expect(client.hasFeature("checkout_promo_banner")).toBe(
+      liveSnapshot.flags.checkout_promo_banner.enabled
+    );
+    expect(client.getValue("checkout_promo_banner")).toBe(
+      liveSnapshot.flags.checkout_promo_banner.value
+    );
+    expect(client.getValue("promo_discount_pct")).toBe(
+      liveSnapshot.flags.promo_discount_pct.value
+    );
+    expect(client.hasFeature("ai_checkout_assistant")).toBe(
+      liveSnapshot.flags.ai_checkout_assistant.enabled
+    );
   });
 });

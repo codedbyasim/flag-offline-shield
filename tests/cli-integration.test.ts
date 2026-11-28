@@ -202,11 +202,15 @@ describe("Flagsmith CLI integration & exit-0 failure handling", () => {
       `import { createFlagsmithInstance } from "flagsmith/isomorphic";
 export async function initClient() {
   const fsClient = createFlagsmithInstance();
-  await fsClient.init({
-    environmentID: "test",
-    api: "https://edge.api.flagsmith.com/api/v1/",
-    defaultFlags: { checkout_promo_banner: { id: 1, enabled: true, value: "FLASH20" } },
-  });
+  try {
+    await fsClient.init({
+      environmentID: "test",
+      api: "https://edge.api.flagsmith.com/api/v1/",
+      defaultFlags: { checkout_promo_banner: { id: 1, enabled: true, value: "FLASH20" } },
+    });
+  } catch {
+    // defaultFlags remain active
+  }
   return fsClient;
 }
 `,
