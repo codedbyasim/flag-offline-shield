@@ -1,0 +1,237 @@
+import { spawnSync } from "node:child_process";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+
+const ROOT_DIR = process.cwd();
+const CHECK_DRIFT = path.join(
+  ROOT_DIR,
+  "skills",
+  "flag-offline-shield",
+  "scripts",
+  "check-drift.mjs"
+);
+const VERIFY_OUTAGE = path.join(
+  ROOT_DIR,
+  "skills",
+  "flag-offline-shield",
+  "scripts",
+  "verify-outage.mjs"
+);
+const ADVERSARIAL_DIR = path.join(ROOT_DIR, "fixtures", "adversarial");
+
+interface ScriptResult<T = Record<string, unknown>> {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+  json: T | null;
+}
+
+function parseJsonSafe<T>(raw: string): T | null {
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+function runDrift<T = Record<string, unknown>>(
+  caseName: string,
+  extraArgs: string[] = []
+): ScriptResult<T> {
+  const caseDir = path.join(ADVERSARIAL_DIR, caseName);
+  const res = spawnSync(
+    process.execPath,
+    [
+      CHECK_DRIFT,
+      "--src",
+      path.join(caseDir, "src"),
+      "--snapshot",
+      path.join(caseDir, "public", "flags.json"),
+      "--live-file",
+      path.join(caseDir, "live.json"),
+      ...extraArgs,
+    ],
+    { cwd: ROOT_DIR, encoding: "utf8" }
+  );
+  return {
+    status: res.status,
+    stdout: res.stdout ?? "",
+    stderr: res.stderr ?? "",
+    json: parseJsonSafe<T>(res.stdout ?? ""),
+  };
+}
+
+function runVerify<T = Record<string, unknown>>(
+  caseName: string,
+  extraArgs: string[] = []
+): ScriptResult<T> {
+  const caseDir = path.join(ADVERSARIAL_DIR, caseName);
+  const res = spawnSync(
+    process.execPath,
+    [
+      VERIFY_OUTAGE,
+      "--src",
+      path.join(caseDir, "src"),
+      "--snapshot",
+      path.join(caseDir, "public", "flags.json"),
+      ...extraArgs,
+    ],
+    { cwd: ROOT_DIR, encoding: "utf8" }
+  );
+  return {
+    status: res.status,
+    stdout: res.stdout ?? "",
+    stderr: res.stderr ?? "",
+    json: parseJsonSafe<T>(res.stdout ?? ""),
+  };
+}
+
+interface DriftJson {
+  summary: {
+    totalInits: number;
+    unprotectedInits: number;
+    totalCalls: number;
+    unprotectedCalls: number;
+  };
+  unprotectedInits: Array<{
+    init: string;
+    reason: string;
+    reasons?: string[];
+  }>;
+  unprotectedCalls: Array<{
+    call: string;
+    flagName: string | null;
+    reason: string;
+  }>;
+  uncoveredFlags?: Array<{ name: string }>;
+  unknownFlags?: Array<{ name: string }>;
+}
+
+interface VerifyJson {
+  passed: boolean;
+  reason?: string;
+  appCodeScan: {
+    totalInits: number;
+    unprotectedInits: Array<{ init: string; reason: string; reasons?: string[] }>;
+    unprotectedCalls?: Array<{ call: string; flagName: string | null }>;
+    uncoveredFlags?: Array<{ name: string }>;
+  };
+}
+
+describe("Adversarial scanner and verifier cases", () => {
+  it("Case A (empty defaults): fails empty const object passed as defaultFlags", () => {
+    const drift = runDrift<DriftJson>("case-a-empty-defaults");
+    expect(drift.status).toBe(0);
+    expect(drift.json?.unprotectedInits).toHaveLength(1);
+    expect(drift.json?.unprotectedInits[0].reasons).toContain("empty_defaults");
+    expect(drift.json?.unprotectedInits[0].reason).toMatch(/empty_defaults/i);
+
+    const verify = runVerify<VerifyJson>("case-a-empty-defaults");
+    expect(verify.status).not.toBe(0);
+    expect(verify.json?.passed).toBe(false);
+    expect(verify.json?.appCodeScan.unprotectedInits).toHaveLength(1);
+  });
+
+  it("Case B (wrong defaults): reports uncovered promo flag when defaults only cover unrelated flag", () => {
+    const drift = runDrift<DriftJson>("case-b-wrong-defaults");
+    expect(drift.status).toBe(0);
+    expect(drift.json?.uncoveredFlags?.map((f) => f.name)).toContain("promo");
+
+    const verify = runVerify<VerifyJson>("case-b-wrong-defaults");
+    expect(verify.status).not.toBe(0);
+    expect(verify.json?.passed).toBe(false);
+    expect(
+      verify.json?.appCodeScan.uncoveredFlags?.map((f) => f.name)
+    ).toContain("promo");
+  });
+
+  it("Case C (app crashes): flags unprotected getValue() cast as string.toUpperCase()", () => {
+    const drift = runDrift<DriftJson>("case-c-app-crashes");
+    expect(drift.status).toBe(0);
+    expect(drift.json?.unprotectedCalls).toHaveLength(1);
+    expect(drift.json?.unprotectedCalls[0].flagName).toBe("promo");
+
+    const verify = runVerify<VerifyJson>("case-c-app-crashes");
+    expect(verify.status).not.toBe(0);
+    expect(verify.json?.passed).toBe(false);
+    expect(verify.json?.appCodeScan.unprotectedCalls).toHaveLength(1);
+  });
+
+  it("Case D (ghost flag): reports flag absent from live Flagsmith under unknownFlags", () => {
+    const drift = runDrift<DriftJson>("case-d-ghost-flag");
+    expect(drift.status).toBe(0);
+    expect(drift.json?.unknownFlags?.map((f) => f.name)).toContain(
+      "this_flag_does_not_exist_anywhere"
+    );
+  });
+
+  it("Case H (class field): detects class field createFlagsmithInstance() and this.client init/call", () => {
+    const drift = runDrift<DriftJson>("case-h-class-field");
+    expect(drift.status).toBe(0);
+    expect(drift.json?.summary.totalInits).toBe(1);
+    expect(drift.json?.summary.unprotectedInits).toBe(1);
+    expect(drift.json?.summary.unprotectedCalls).toBe(1);
+    expect(drift.json?.unprotectedInits[0].init).toContain("this.client.init()");
+
+    const verify = runVerify<VerifyJson>("case-h-class-field");
+    expect(verify.status).not.toBe(0);
+    expect(verify.json?.passed).toBe(false);
+  });
+
+  it("Case H2 (masked): unprotected class field in one file is not masked by protected init in another", () => {
+    const drift = runDrift<DriftJson>("case-h2-masked");
+    expect(drift.status).toBe(0);
+    expect(drift.json?.summary.totalInits).toBe(2);
+    expect(drift.json?.summary.unprotectedInits).toBe(1);
+    expect(drift.json?.summary.unprotectedCalls).toBe(1);
+
+    const verify = runVerify<VerifyJson>("case-h2-masked");
+    expect(verify.status).not.toBe(0);
+    expect(verify.json?.passed).toBe(false);
+  });
+
+  it("Case I (fire and forget): flags init() without await or .catch() as missing_rejection_handler", () => {
+    const drift = runDrift<DriftJson>("case-i-fire-and-forget");
+    expect(drift.status).toBe(0);
+    expect(drift.json?.summary.totalInits).toBe(1);
+    expect(drift.json?.summary.unprotectedInits).toBe(1);
+    expect(drift.json?.unprotectedInits[0].reasons).toContain(
+      "missing_rejection_handler"
+    );
+    expect(drift.json?.unprotectedInits[0].reasons).not.toContain(
+      "missing_defaults"
+    );
+    expect(drift.json?.unprotectedInits[0].reason).toMatch(
+      /missing_rejection_handler/i
+    );
+
+    const verify = runVerify<VerifyJson>("case-i-fire-and-forget");
+    expect(verify.status).not.toBe(0);
+    expect(verify.json?.passed).toBe(false);
+    expect(verify.json?.reason ?? "").not.toMatch(/lacking offline defaults/i);
+  });
+
+  it("Case F (next-line fallback): does not flag getValue() when every use of v is guarded", () => {
+    const drift = runDrift<DriftJson>("case-f-next-line-fallback");
+    expect(drift.status).toBe(0);
+    expect(drift.json?.summary.unprotectedInits).toBe(0);
+    expect(drift.json?.summary.unprotectedCalls).toBe(0);
+    expect(drift.json?.uncoveredFlags ?? []).toHaveLength(0);
+
+    const verify = runVerify<VerifyJson>("case-f-next-line-fallback");
+    expect(verify.status).toBe(0);
+    expect(verify.json?.passed).toBe(true);
+  });
+
+  it("Case G (spread config): resolves defaultFlags spread from same-file const base object", () => {
+    const drift = runDrift<DriftJson>("case-g-spread-config");
+    expect(drift.status).toBe(0);
+    expect(drift.json?.summary.totalInits).toBe(1);
+    expect(drift.json?.summary.unprotectedInits).toBe(0);
+    expect(drift.json?.summary.unprotectedCalls).toBe(0);
+
+    const verify = runVerify<VerifyJson>("case-g-spread-config");
+    expect(verify.status).toBe(0);
+    expect(verify.json?.passed).toBe(true);
+  });
+});

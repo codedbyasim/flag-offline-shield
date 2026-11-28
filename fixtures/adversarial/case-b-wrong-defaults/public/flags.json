@@ -1,0 +1,10 @@
+{
+  "api": "https://edge.api.flagsmith.com/api/v1/",
+  "flags": {
+    "totally_unrelated": {
+      "id": 1,
+      "enabled": true,
+      "value": "X"
+    }
+  }
+}
