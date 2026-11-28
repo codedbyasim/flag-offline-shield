@@ -243,5 +243,31 @@ export async function boot() {
     expect(outage.shieldedOutage.flagsVerified).toBe(2);
     expect(Array.isArray(outage.notCovered)).toBe(true);
     expect(outage.notCovered.length).toBeGreaterThan(0);
+
+    // 5. Directory with TS file(s) but 0 Flagsmith SDK inits MUST FAIL
+    const zeroInitDir = path.join(isolatedRepoDir, "zero-init-src");
+    fs.mkdirSync(zeroInitDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(zeroInitDir, "index.ts"),
+      `export const version = "1.0.0";\n`,
+      "utf8"
+    );
+
+    const zeroInitRes = spawnSync(
+      process.execPath,
+      [
+        path.join(copiedSkillDir, "scripts", "verify-outage.mjs"),
+        "--src",
+        "./zero-init-src",
+        "--snapshot",
+        "./public/flags.json",
+      ],
+      { cwd: isolatedRepoDir, encoding: "utf8" }
+    );
+    expect(zeroInitRes.status).not.toBe(0);
+    const zeroInitReport = JSON.parse(zeroInitRes.stdout);
+    expect(zeroInitReport.passed).toBe(false);
+    expect(zeroInitReport.appCodeScan.totalInits).toBe(0);
+    expect(zeroInitReport.reason).toMatch(/0 Flagsmith SDK inits/i);
   });
 });
