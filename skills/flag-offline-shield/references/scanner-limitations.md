@@ -4,7 +4,7 @@
 - **Dynamic flag names:** Runtime-computed keys (e.g., `flagsmith.getValue(keyVar)` or template strings with expressions) are reported with `flagName: null` and cannot be cross-checked in `uncoveredFlags` or `unknownFlags`.
 - **Untyped cross-file instances:** Flagsmith instances passed across files via untyped (`any`) parameters, dependency injection containers, or multi-hop re-export chains beyond direct exported instances and exported interfaces/types. When a file imports Flagsmith at runtime or creates an instance in an untracked position without any resolvable init/call, it is reported under `unverified` rather than silently treated as safe.
 - **Indirect caller fallbacks:** Wrapper helpers like `function read() { return flagsmith.getValue("x"); }` where the nullish fallback (`??`) is applied by an outer caller in another function. (Same-function `const v = client.getValue("x");` bindings ARE tracked across all uses of `v`.)
-- **Cross-file init config objects:** Inline object literals, same-file `const` objects, same-file object spreads, and `.json` imports are resolved. External non-JSON config imports or dynamic config builders are reported under `unverified`.
+- **Init `defaultFlags` resolution:** Inline object literals, same-file `const` objects/spreads, imported `.json` snapshot files (validated on disk), relative same-project exported objects, and traceable same-file helpers/loops over `Object.entries(snapshot.flags)` are resolved. Unresolvable function parameters (even if typed `IFlags`), external imports, or opaque helpers are reported under `unverified`.
 - **Non-JS/TS SDKs:** Only `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, and `.cjs` files are scanned (not Python, Go, Java, Ruby, etc.).
 - **Boolean intent on `hasFeature()`:** `hasFeature()` / `isFeatureEnabled()` always return a `boolean` (`false` when absent) so they are not flagged as unprotected; the scanner cannot know whether a specific feature should fail open (`{ fallback: true }`) vs. fail closed (`false`).
 - **Rejection handling boundaries:**
@@ -15,5 +15,6 @@
 
 ## Outage Check (`scripts/verify-outage.mjs`) — What Is NOT Covered
 - Unless `--smoke "<command>"` is supplied (`appRuntime: "passed"`), `verify-outage.mjs` reports `appRuntime: "not_run"` and does not execute the target app's own runtime functions or React component tree.
+- When `--smoke` is supplied, `appRuntime: "passed"` only means that the `--smoke` command (`smoke.command` in the report) exited `0` with `FLAGSMITH_OUTAGE_URL` set — the target repo's smoke test itself must actually exercise the `--src` code against `FLAGSMITH_OUTAGE_URL` and assert fallback behavior.
 - Does not test server-side Flagsmith SDKs (Node local evaluation, Python, Go, etc.) or browser `localStorage` caching directly in the synthetic SDK harness.
 - Does not verify semantic correctness of fallback values or runtime-computed flag keys.

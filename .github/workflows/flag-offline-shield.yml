@@ -52,7 +52,7 @@ jobs:
           node skills/flag-offline-shield/scripts/verify-outage.mjs \
             --src ./fixtures/patched-app/src \
             --snapshot ./public/flags.json \
-            --smoke "npx vitest run tests/outage-resilience.test.ts" > outage-report.json
+            --smoke "npx vitest run tests/patched-app-outage.test.ts" > outage-report.json
           cat outage-report.json
 
       - name: Run Low-Token Drift & Fallback Audit (--json --jq)
@@ -139,7 +139,7 @@ jobs:
           node skills/flag-offline-shield/scripts/verify-outage.mjs \
             --src ./fixtures/patched-app/src \
             --snapshot ./public/flags.json \
-            --smoke "npx vitest run tests/outage-resilience.test.ts" > outage-report.json
+            --smoke "npx vitest run tests/patched-app-outage.test.ts" > outage-report.json
           npm test
 
       - name: Open Human-Approved Pull Request

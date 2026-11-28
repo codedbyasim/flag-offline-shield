@@ -3,7 +3,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import type { IFlags } from "flagsmith/types";
 import type { AuditReport, OfflineSnapshot } from "@/lib/types";
 import { initPatchedClient } from "../fixtures/patched-app/src/client";
 
@@ -297,23 +296,17 @@ describe("TypeScript AST Drift & Fallback Scanner (check-drift.mjs)", () => {
     const report = runScannerOn(patchedFile);
     expect(report.summary.totalInits).toBe(1);
     expect(report.summary.unprotectedInits).toBe(0);
+    expect(report.summary.totalCalls).toBe(4);
+    expect(report.summary.unprotectedCalls).toBe(0);
+    expect(report.summary.unverified).toBe(0);
 
     const liveSnapshot = JSON.parse(
       fs.readFileSync(path.join(ROOT_DIR, "public", "flags.json"), "utf8")
     ) as OfflineSnapshot;
-    const defaultFlags: IFlags = {};
-    for (const [k, v] of Object.entries(liveSnapshot.flags)) {
-      defaultFlags[k] = {
-        id: v.id ?? 0,
-        enabled: Boolean(v.enabled),
-        value: v.value,
-      };
-    }
 
     // Must resolve (NOT reject) against dead endpoint and serve baked defaults
     const client = await initPatchedClient(
       "outage-test-env",
-      defaultFlags,
       "http://127.0.0.1:59999/api/v1/"
     );
 

@@ -49,7 +49,6 @@ const jqExpr = "[.[] | {name: .feature, enabled, value}]";
 
 const FLAGSMITH_MODULE_RE = /^(@flagsmith\/)?flagsmith(\/|$)|^flagsmith-nodejs$/;
 const FLAGSMITH_TYPE_NAMES = new Set(["IFlagsmith", "Flagsmith"]);
-const DEFAULT_MAP_TYPE_NAMES = new Set(["IFlags", "IState", "IServerState", "Record"]);
 const BOOLEAN_FLAG_METHODS = new Set(["hasFeature", "isFeatureEnabled"]);
 const VALUE_FLAG_METHODS = new Set(["getValue", "getFeatureValue"]);
 const FLAG_READ_METHODS = new Set([
@@ -329,25 +328,6 @@ function getTypeName(typeNode) {
   return null;
 }
 
-function isDefaultMapTypeNode(typeNode) {
-  if (!typeNode) return false;
-  const typeName = getTypeName(typeNode);
-  if (typeName && DEFAULT_MAP_TYPE_NAMES.has(typeName)) {
-    return true;
-  }
-  if (ts.isTypeLiteralNode(typeNode)) {
-    for (const member of typeNode.members) {
-      if (ts.isPropertySignature(member)) {
-        const propName = getPropertyNameText(member.name);
-        if (propName === "flags" || propName === "defaultFlags") {
-          return true;
-        }
-      }
-    }
-  }
-  return false;
-}
-
 function isNullishOrFalseExpr(expr) {
   if (!expr) return true;
   const unwrapped = unwrapExpr(expr);
@@ -364,47 +344,166 @@ function isNullishOrFalseExpr(expr) {
   return false;
 }
 
-function isJsonDerivedExpr(expr, jsonImportNames, localConstBindings, visited = new Set()) {
-  if (!expr) return false;
-  const unwrapped = unwrapExpr(expr);
-  if (ts.isIdentifier(unwrapped)) {
-    if (jsonImportNames.has(unwrapped.text)) return true;
-    if (!visited.has(unwrapped.text) && localConstBindings.has(unwrapped.text)) {
-      visited.add(unwrapped.text);
-      return isJsonDerivedExpr(
-        localConstBindings.get(unwrapped.text),
-        jsonImportNames,
-        localConstBindings,
-        visited
-      );
+function readJsonFileCached(absPath, cache) {
+  const norm = path.resolve(absPath);
+  if (cache && cache.has(norm)) return cache.get(norm);
+  let entry = { ok: false, data: null };
+  try {
+    if (fs.existsSync(norm)) {
+      entry = { ok: true, data: JSON.parse(fs.readFileSync(norm, "utf8")) };
     }
-    return false;
+  } catch {
+    entry = { ok: false, data: null };
   }
-  if (ts.isPropertyAccessExpression(unwrapped) || ts.isElementAccessExpression(unwrapped)) {
-    return isJsonDerivedExpr(
-      unwrapped.expression,
-      jsonImportNames,
-      localConstBindings,
-      visited
-    );
+  if (cache) cache.set(norm, entry);
+  return entry;
+}
+
+function isPlainObject(val) {
+  return Boolean(val) && typeof val === "object" && !Array.isArray(val);
+}
+
+function isIdentifierEnclosingParam(idNode) {
+  if (!idNode || !ts.isIdentifier(idNode)) return false;
+  const name = idNode.text;
+  let curr = idNode.parent;
+  while (curr) {
+    if (
+      ts.isFunctionDeclaration(curr) ||
+      ts.isFunctionExpression(curr) ||
+      ts.isArrowFunction(curr) ||
+      ts.isMethodDeclaration(curr) ||
+      ts.isConstructorDeclaration(curr)
+    ) {
+      for (const param of curr.parameters) {
+        if (ts.isIdentifier(param.name) && param.name.text === name) {
+          return true;
+        }
+        if (ts.isObjectBindingPattern(param.name)) {
+          for (const el of param.name.elements) {
+            if (ts.isIdentifier(el.name) && el.name.text === name) {
+              return true;
+            }
+          }
+        }
+      }
+    }
+    curr = curr.parent;
   }
   return false;
 }
 
-function resolveObjectProperties(expr, localConstBindings, visited = new Set()) {
+function resolveJsonValue(expr, ctx, visited = new Set()) {
+  if (!expr) return { resolved: false };
+  const unwrapped = unwrapExpr(expr);
+
+  if (
+    ts.isPropertyAccessExpression(unwrapped) ||
+    ts.isElementAccessExpression(unwrapped)
+  ) {
+    const base = resolveJsonValue(unwrapped.expression, ctx, visited);
+    if (!base.resolved || !isPlainObject(base.value)) {
+      return { resolved: false };
+    }
+    const key = ts.isPropertyAccessExpression(unwrapped)
+      ? getPropertyNameText(unwrapped.name)
+      : getStringLiteralValue(unwrapped.argumentExpression);
+    if (key === null) return { resolved: false };
+    return { resolved: true, value: base.value[key] };
+  }
+
+  if (ts.isIdentifier(unwrapped)) {
+    const name = unwrapped.text;
+    if (ctx.paramBindings?.has(name) && !visited.has(`param:${name}`)) {
+      const bound = ctx.paramBindings.get(name);
+      return resolveJsonValue(
+        bound.expr,
+        bound.ctx,
+        new Set([...visited, `param:${name}`])
+      );
+    }
+    if (ctx.jsonImportPaths?.has(name)) {
+      const info = ctx.jsonImportPaths.get(name);
+      const parsed = readJsonFileCached(info.filePath, ctx.jsonCache);
+      if (!parsed.ok) return { resolved: false };
+      const val = info.propName ? parsed.data?.[info.propName] : parsed.data;
+      return { resolved: true, value: val };
+    }
+    if (ctx.localConstBindings?.has(name) && !visited.has(`const:${name}`)) {
+      return resolveJsonValue(
+        ctx.localConstBindings.get(name),
+        ctx,
+        new Set([...visited, `const:${name}`])
+      );
+    }
+    if (
+      ctx.importedProjectSymbols?.has(name) &&
+      !visited.has(`imp:${name}`) &&
+      ctx.projectIndex
+    ) {
+      const sym = ctx.importedProjectSymbols.get(name);
+      const exp = ctx.projectIndex.exportedValuesByFile
+        .get(sym.targetFilePath)
+        ?.get(sym.exportName);
+      const targetCtx = ctx.projectIndex.fileContextByPath.get(sym.targetFilePath);
+      if (exp && targetCtx) {
+        return resolveJsonValue(
+          exp.expr,
+          { ...targetCtx, jsonCache: ctx.jsonCache, projectIndex: ctx.projectIndex },
+          new Set([...visited, `imp:${name}`])
+        );
+      }
+    }
+  }
+
+  return { resolved: false };
+}
+
+function resolveObjectProperties(expr, ctxOrBindings, visited = new Set()) {
   if (!expr) return { resolved: false, expr: null };
+  const isCtx = ctxOrBindings && typeof ctxOrBindings.get !== "function";
+  const localConstBindings = isCtx
+    ? ctxOrBindings.localConstBindings
+    : ctxOrBindings;
+  const ctx = isCtx ? ctxOrBindings : { localConstBindings };
   const unwrapped = unwrapExpr(expr);
 
   if (ts.isIdentifier(unwrapped)) {
-    if (visited.has(unwrapped.text) || !localConstBindings.has(unwrapped.text)) {
-      return { resolved: false, expr: unwrapped };
+    const name = unwrapped.text;
+    if (ctx.paramBindings?.has(name) && !visited.has(`param:${name}`)) {
+      const bound = ctx.paramBindings.get(name);
+      return resolveObjectProperties(
+        bound.expr,
+        bound.ctx,
+        new Set([...visited, `param:${name}`])
+      );
     }
-    visited.add(unwrapped.text);
-    return resolveObjectProperties(
-      localConstBindings.get(unwrapped.text),
-      localConstBindings,
-      visited
-    );
+    if (
+      ctx.importedProjectSymbols?.has(name) &&
+      !visited.has(`imp:${name}`) &&
+      ctx.projectIndex
+    ) {
+      const sym = ctx.importedProjectSymbols.get(name);
+      const exp = ctx.projectIndex.exportedValuesByFile
+        .get(sym.targetFilePath)
+        ?.get(sym.exportName);
+      const targetCtx = ctx.projectIndex.fileContextByPath.get(sym.targetFilePath);
+      if (exp && targetCtx) {
+        return resolveObjectProperties(
+          exp.expr,
+          { ...targetCtx, jsonCache: ctx.jsonCache, projectIndex: ctx.projectIndex },
+          new Set([...visited, `imp:${name}`])
+        );
+      }
+    }
+    if (!visited.has(name) && localConstBindings?.has(name)) {
+      return resolveObjectProperties(
+        localConstBindings.get(name),
+        ctx,
+        new Set([...visited, name])
+      );
+    }
+    return { resolved: false, expr: unwrapped };
   }
 
   if (ts.isObjectLiteralExpression(unwrapped)) {
@@ -416,7 +515,7 @@ function resolveObjectProperties(expr, localConstBindings, visited = new Set()) 
       if (ts.isSpreadAssignment(prop)) {
         const sub = resolveObjectProperties(
           prop.expression,
-          localConstBindings,
+          ctx,
           new Set(visited)
         );
         if (sub.resolved) {
@@ -446,7 +545,306 @@ function resolveObjectProperties(expr, localConstBindings, visited = new Set()) 
   return { resolved: false, expr: unwrapped };
 }
 
-function analyzeDefaultsExpr(valExpr, keyName, ctx) {
+function combineOutcomes(outcomes, fallbackEmptyStatus = "empty_defaults") {
+  if (outcomes.length === 0) return { status: fallbackEmptyStatus };
+  const unverified = outcomes.find((o) => o.status === "unverified");
+  if (unverified) return unverified;
+  const missing = outcomes.find((o) => o.status === "missing_defaults");
+  if (missing) return missing;
+  const empty = outcomes.find((o) => o.status === "empty_defaults");
+  if (empty) return empty;
+
+  const keys = new Set();
+  let allLiteral = true;
+  for (const o of outcomes) {
+    if (o.kind === "literal" && o.keys) {
+      for (const k of o.keys) keys.add(k);
+    } else {
+      allLiteral = false;
+    }
+  }
+  return allLiteral
+    ? { status: "ok", kind: "literal", keys }
+    : { status: "ok", kind: "dynamic" };
+}
+
+function getObjectIterationSource(forStmt) {
+  const expr = unwrapExpr(forStmt.expression);
+  if (
+    ts.isCallExpression(expr) &&
+    ts.isPropertyAccessExpression(expr.expression) &&
+    ts.isIdentifier(expr.expression.expression) &&
+    expr.expression.expression.text === "Object" &&
+    (expr.expression.name.text === "entries" ||
+      expr.expression.name.text === "keys") &&
+    expr.arguments.length >= 1
+  ) {
+    return expr.arguments[0];
+  }
+  if (ts.isForInStatement(forStmt)) {
+    return expr;
+  }
+  return null;
+}
+
+function traceLocalObjectPopulation(varName, scopeNode, ctx, callDepth = 0) {
+  if (!scopeNode) return { status: "empty_defaults" };
+  const literalKeys = new Set();
+  const sourceOutcomes = [];
+  let untraceableMutation = false;
+
+  const visitScope = (n, enclosingLoopSrc) => {
+    if (untraceableMutation) return;
+    if (
+      n !== scopeNode &&
+      (ts.isFunctionDeclaration(n) ||
+        ts.isFunctionExpression(n) ||
+        ts.isArrowFunction(n) ||
+        ts.isMethodDeclaration(n) ||
+        ts.isClassDeclaration(n) ||
+        ts.isClassExpression(n))
+    ) {
+      return;
+    }
+
+    let nextLoopSrc = enclosingLoopSrc;
+    if (ts.isForOfStatement(n) || ts.isForInStatement(n)) {
+      const iterSrc = getObjectIterationSource(n);
+      if (iterSrc) nextLoopSrc = iterSrc;
+    }
+
+    if (
+      ts.isBinaryExpression(n) &&
+      n.operatorToken.kind === ts.SyntaxKind.EqualsToken
+    ) {
+      if (ts.isPropertyAccessExpression(n.left)) {
+        const target = unwrapExpr(n.left.expression);
+        if (ts.isIdentifier(target) && target.text === varName) {
+          const propKey = getPropertyNameText(n.left.name);
+          if (propKey !== null) literalKeys.add(propKey);
+          else untraceableMutation = true;
+        }
+      } else if (ts.isElementAccessExpression(n.left)) {
+        const target = unwrapExpr(n.left.expression);
+        if (ts.isIdentifier(target) && target.text === varName) {
+          const litKey = getStringLiteralValue(n.left.argumentExpression);
+          if (litKey !== null) {
+            literalKeys.add(litKey);
+          } else if (nextLoopSrc) {
+            sourceOutcomes.push(
+              analyzeDefaultsExpr(nextLoopSrc, "defaultFlags", ctx, callDepth + 1)
+            );
+          } else {
+            untraceableMutation = true;
+          }
+        }
+      }
+    }
+
+    if (
+      ts.isCallExpression(n) &&
+      ts.isPropertyAccessExpression(n.expression) &&
+      ts.isIdentifier(n.expression.expression) &&
+      n.expression.expression.text === "Object" &&
+      n.expression.name.text === "assign" &&
+      n.arguments.length >= 2
+    ) {
+      const target = unwrapExpr(n.arguments[0]);
+      if (ts.isIdentifier(target) && target.text === varName) {
+        for (const srcArg of n.arguments.slice(1)) {
+          sourceOutcomes.push(
+            analyzeDefaultsExpr(srcArg, "defaultFlags", ctx, callDepth + 1)
+          );
+        }
+      }
+    }
+
+    ts.forEachChild(n, (child) => visitScope(child, nextLoopSrc));
+  };
+
+  visitScope(scopeNode, null);
+
+  if (untraceableMutation) {
+    return {
+      status: "unverified",
+      detail: "defaults object is populated from an unresolvable source",
+    };
+  }
+
+  for (const o of sourceOutcomes) {
+    if (o.status === "unverified") return o;
+    if (o.status === "missing_defaults") {
+      return {
+        status: "unverified",
+        detail: "defaults object is populated from an unresolvable source",
+      };
+    }
+  }
+
+  const keys = new Set(literalKeys);
+  let hasDynamic = false;
+  for (const o of sourceOutcomes) {
+    if (o.status === "ok") {
+      if (o.kind === "literal" && o.keys) {
+        for (const k of o.keys) keys.add(k);
+      } else {
+        hasDynamic = true;
+      }
+    }
+  }
+
+  if (keys.size > 0) return { status: "ok", kind: "literal", keys };
+  if (hasDynamic) return { status: "ok", kind: "dynamic" };
+  return { status: "empty_defaults" };
+}
+
+function analyzeObjectFromEntries(callExpr, ctx, callDepth) {
+  const arg = callExpr.arguments[0] ? unwrapExpr(callExpr.arguments[0]) : null;
+  if (!arg) {
+    return {
+      status: "unverified",
+      detail: "Object.fromEntries() has no traceable source",
+    };
+  }
+
+  let entriesExpr = arg;
+  if (
+    ts.isCallExpression(entriesExpr) &&
+    ts.isPropertyAccessExpression(entriesExpr.expression) &&
+    entriesExpr.expression.name.text === "map"
+  ) {
+    entriesExpr = unwrapExpr(entriesExpr.expression.expression);
+  }
+
+  if (
+    ts.isCallExpression(entriesExpr) &&
+    ts.isPropertyAccessExpression(entriesExpr.expression) &&
+    ts.isIdentifier(entriesExpr.expression.expression) &&
+    entriesExpr.expression.expression.text === "Object" &&
+    (entriesExpr.expression.name.text === "entries" ||
+      entriesExpr.expression.name.text === "keys") &&
+    entriesExpr.arguments.length >= 1
+  ) {
+    return analyzeDefaultsExpr(
+      entriesExpr.arguments[0],
+      "defaultFlags",
+      ctx,
+      callDepth + 1
+    );
+  }
+
+  return {
+    status: "unverified",
+    detail: "Object.fromEntries() source cannot be traced statically",
+  };
+}
+
+function analyzeHelperCallDefaults(callExpr, keyName, ctx, callDepth = 0) {
+  if (callDepth > 3) {
+    return {
+      status: "unverified",
+      detail: `${keyName} helper call depth exceeded static limit`,
+    };
+  }
+
+  const callee = unwrapExpr(callExpr.expression);
+  if (
+    ts.isPropertyAccessExpression(callee) &&
+    ts.isIdentifier(callee.expression) &&
+    callee.expression.text === "Object" &&
+    callee.name.text === "fromEntries"
+  ) {
+    return analyzeObjectFromEntries(callExpr, ctx, callDepth);
+  }
+
+  if (!ts.isIdentifier(callee) || !ctx.localFunctions?.has(callee.text)) {
+    return {
+      status: "unverified",
+      detail: `${keyName} helper call cannot be traced statically`,
+    };
+  }
+
+  const fnNode = ctx.localFunctions.get(callee.text);
+  const paramBindings = new Map();
+  fnNode.parameters.forEach((param, idx) => {
+    if (ts.isIdentifier(param.name)) {
+      const argExpr = callExpr.arguments[idx] ?? param.initializer ?? null;
+      if (argExpr) {
+        paramBindings.set(param.name.text, { expr: argExpr, ctx });
+      }
+    }
+  });
+
+  const fnConsts = new Map(ctx.localConstBindings);
+  const fnDecls = new Map(ctx.localConstDecls);
+  const returns = [];
+
+  const collectFnBody = (n) => {
+    if (
+      n !== fnNode.body &&
+      (ts.isFunctionDeclaration(n) ||
+        ts.isFunctionExpression(n) ||
+        ts.isArrowFunction(n) ||
+        ts.isMethodDeclaration(n))
+    ) {
+      return;
+    }
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) {
+      fnDecls.set(n.name.text, n);
+      if (n.parent && (n.parent.flags & ts.NodeFlags.Const)) {
+        fnConsts.set(n.name.text, unwrapExpr(n.initializer));
+      }
+    }
+    if (ts.isReturnStatement(n)) {
+      returns.push(n.expression ?? null);
+    }
+    ts.forEachChild(n, collectFnBody);
+  };
+
+  const fnCtx = {
+    ...ctx,
+    paramBindings,
+    localConstBindings: fnConsts,
+    localConstDecls: fnDecls,
+  };
+
+  if (!ts.isBlock(fnNode.body)) {
+    return analyzeDefaultsExpr(fnNode.body, keyName, fnCtx, callDepth + 1);
+  }
+
+  collectFnBody(fnNode.body);
+  if (returns.length === 0) {
+    return { status: "missing_defaults" };
+  }
+
+  const outcomes = [];
+  for (const retExpr of returns) {
+    if (!retExpr) {
+      outcomes.push({ status: "missing_defaults" });
+      continue;
+    }
+    const unwrappedRet = unwrapExpr(retExpr);
+    if (ts.isIdentifier(unwrappedRet) && fnDecls.has(unwrappedRet.text)) {
+      const decl = fnDecls.get(unwrappedRet.text);
+      const declInit = decl.initializer ? unwrapExpr(decl.initializer) : null;
+      if (
+        declInit &&
+        ts.isObjectLiteralExpression(declInit) &&
+        declInit.properties.length === 0
+      ) {
+        outcomes.push(
+          traceLocalObjectPopulation(unwrappedRet.text, fnNode.body, fnCtx, callDepth + 1)
+        );
+        continue;
+      }
+    }
+    outcomes.push(analyzeDefaultsExpr(retExpr, keyName, fnCtx, callDepth + 1));
+  }
+
+  return combineOutcomes(outcomes, "missing_defaults");
+}
+
+function analyzeDefaultsExpr(valExpr, keyName, ctx, callDepth = 0) {
   if (isNullishOrFalseExpr(valExpr)) {
     return { status: "missing_defaults" };
   }
@@ -460,19 +858,88 @@ function analyzeDefaultsExpr(valExpr, keyName, ctx) {
     return { status: "ok", kind: "dynamic" };
   }
 
-  if (
-    ts.isIdentifier(unwrapped) &&
-    (ctx.mutatedObjectVars.has(unwrapped.text) ||
-      ctx.typedParamDefaults.has(unwrapped.text))
-  ) {
-    return { status: "ok", kind: "dynamic" };
+  if (ts.isIdentifier(unwrapped)) {
+    const name = unwrapped.text;
+    if (ctx.paramBindings?.has(name)) {
+      const bound = ctx.paramBindings.get(name);
+      return analyzeDefaultsExpr(bound.expr, keyName, bound.ctx, callDepth + 1);
+    }
+    if (isIdentifierEnclosingParam(unwrapped)) {
+      return {
+        status: "unverified",
+        detail: `${keyName} is a parameter with no resolvable source`,
+      };
+    }
   }
 
-  if (isJsonDerivedExpr(unwrapped, ctx.jsonImportNames, ctx.localConstBindings)) {
-    return { status: "ok", kind: "dynamic" };
+  const jsonRes = resolveJsonValue(unwrapped, ctx);
+  if (jsonRes.resolved) {
+    let targetVal = jsonRes.value;
+    if (
+      (keyName === "state" || keyName === "serverState") &&
+      isPlainObject(targetVal) &&
+      Object.prototype.hasOwnProperty.call(targetVal, "flags")
+    ) {
+      targetVal = targetVal.flags;
+    }
+    if (targetVal === null || targetVal === undefined || targetVal === false) {
+      return { status: "missing_defaults" };
+    }
+    if (isPlainObject(targetVal)) {
+      const keys = Object.keys(targetVal);
+      if (keys.length === 0) return { status: "empty_defaults" };
+      return { status: "ok", kind: "literal", keys: new Set(keys) };
+    }
+    return {
+      status: "unverified",
+      detail: `${keyName} JSON value is not a flag map object`,
+    };
   }
 
-  const res = resolveObjectProperties(unwrapped, ctx.localConstBindings);
+  if (ts.isCallExpression(unwrapped)) {
+    return analyzeHelperCallDefaults(unwrapped, keyName, ctx, callDepth);
+  }
+
+  if (ts.isIdentifier(unwrapped)) {
+    const name = unwrapped.text;
+    if (ctx.importedProjectSymbols?.has(name) && ctx.projectIndex) {
+      const sym = ctx.importedProjectSymbols.get(name);
+      const exp = ctx.projectIndex.exportedValuesByFile
+        .get(sym.targetFilePath)
+        ?.get(sym.exportName);
+      const targetCtx = ctx.projectIndex.fileContextByPath.get(sym.targetFilePath);
+      if (exp && targetCtx) {
+        return analyzeDefaultsExpr(
+          exp.expr,
+          keyName,
+          { ...targetCtx, jsonCache: ctx.jsonCache, projectIndex: ctx.projectIndex },
+          callDepth + 1
+        );
+      }
+    }
+
+    if (ctx.localConstDecls?.has(name)) {
+      const decl = ctx.localConstDecls.get(name);
+      const declInit = decl.initializer ? unwrapExpr(decl.initializer) : null;
+      if (
+        declInit &&
+        ts.isObjectLiteralExpression(declInit) &&
+        declInit.properties.length === 0
+      ) {
+        return traceLocalObjectPopulation(
+          name,
+          findEnclosingScope(decl),
+          ctx,
+          callDepth + 1
+        );
+      }
+      if (declInit) {
+        return analyzeDefaultsExpr(declInit, keyName, ctx, callDepth + 1);
+      }
+    }
+  }
+
+  const res = resolveObjectProperties(unwrapped, ctx);
   if (!res.resolved) {
     return {
       status: "unverified",
@@ -482,7 +949,7 @@ function analyzeDefaultsExpr(valExpr, keyName, ctx) {
 
   if (keyName === "state" || keyName === "serverState") {
     if (res.props.has("flags")) {
-      return analyzeDefaultsExpr(res.props.get("flags").expr, "defaultFlags", ctx);
+      return analyzeDefaultsExpr(res.props.get("flags").expr, "defaultFlags", ctx, callDepth + 1);
     }
     if (res.props.size === 0 && !res.hasUnresolvedSpread && !res.hasComputedProp) {
       return { status: "empty_defaults" };
@@ -520,7 +987,7 @@ function analyzeInitConfig(configArg, ctx) {
   if (!configArg) {
     return { status: "missing_defaults" };
   }
-  const res = resolveObjectProperties(configArg, ctx.localConstBindings);
+  const res = resolveObjectProperties(configArg, ctx);
   if (!res.resolved) {
     return {
       status: "unverified",
@@ -1092,34 +1559,129 @@ function collectInterfacePropertyTypes(sourceFile) {
   return interfaces;
 }
 
+function resolveRelativeSourceFile(fromFilePath, specifier, parsedFileSet) {
+  if (!specifier || (!specifier.startsWith("./") && !specifier.startsWith("../"))) {
+    return null;
+  }
+  const base = path.resolve(path.dirname(fromFilePath), specifier);
+  const candidates = [
+    base,
+    `${base}.ts`,
+    `${base}.tsx`,
+    `${base}.js`,
+    `${base}.jsx`,
+    `${base}.mjs`,
+    `${base}.cjs`,
+    path.join(base, "index.ts"),
+    path.join(base, "index.tsx"),
+    path.join(base, "index.js"),
+  ];
+  if (/\.(js|mjs|cjs|jsx)$/.test(base)) {
+    const stem = base.replace(/\.(js|mjs|cjs|jsx)$/, "");
+    candidates.push(`${stem}.ts`, `${stem}.tsx`);
+  }
+  for (const cand of candidates) {
+    const norm = path.resolve(cand);
+    if (parsedFileSet.has(norm)) return norm;
+  }
+  return null;
+}
+
 /**
- * Pass 1: Collect exported interfaces/types containing Flagsmith instance properties
- * and exported Flagsmith instance variable names across all source files.
+ * Pass 1: Collect exported interfaces/types, exported Flagsmith instances,
+ * and exported const/default value expressions across all source files.
  */
 function buildProjectExportIndex(parsedFiles) {
   const exportedContainerTypes = new Map();
   const exportedInstanceNames = new Set();
+  const exportedValuesByFile = new Map();
+  const fileContextByPath = new Map();
+  const parsedFileSet = new Set(parsedFiles.map((f) => path.resolve(f.filePath)));
 
-  for (const { sourceFile } of parsedFiles) {
+  for (const { filePath, sourceFile } of parsedFiles) {
+    const normPath = path.resolve(filePath);
+    const exportsMap = new Map();
+    const topConsts = new Map();
+    const topDecls = new Map();
+    const jsonImportPaths = new Map();
+    const importedProjectSymbols = new Map();
+    const localFunctions = new Map();
+
     const localFactories = new Set();
     const localClasses = new Set();
     const localInstances = new Set();
 
     for (const stmt of sourceFile.statements) {
+      if (ts.isFunctionDeclaration(stmt) && stmt.name && stmt.body) {
+        localFunctions.set(stmt.name.text, stmt);
+      } else if (ts.isVariableStatement(stmt)) {
+        for (const decl of stmt.declarationList.declarations) {
+          if (!ts.isIdentifier(decl.name) || !decl.initializer) continue;
+          const init = unwrapExpr(decl.initializer);
+          topDecls.set(decl.name.text, decl);
+          if (stmt.declarationList.flags & ts.NodeFlags.Const) {
+            topConsts.set(decl.name.text, init);
+          }
+          if (
+            (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) &&
+            init.body
+          ) {
+            localFunctions.set(decl.name.text, init);
+          }
+        }
+      }
+
       if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
-        if (!FLAGSMITH_MODULE_RE.test(stmt.moduleSpecifier.text)) continue;
+        const mod = stmt.moduleSpecifier.text;
         const clause = stmt.importClause;
         if (!clause || clause.isTypeOnly) continue;
-        if (clause.name) localInstances.add(clause.name.text);
-        if (clause.namedBindings && ts.isNamedImports(clause.namedBindings)) {
-          for (const el of clause.namedBindings.elements) {
-            if (el.isTypeOnly) continue;
-            const imported = el.propertyName ? el.propertyName.text : el.name.text;
-            const local = el.name.text;
-            if (imported === "createFlagsmithInstance" || imported === "useFlagsmith") {
-              localFactories.add(local);
-            } else if (imported === "Flagsmith") {
-              localClasses.add(local);
+
+        if (mod.endsWith(".json")) {
+          const jsonAbs = path.resolve(path.dirname(filePath), mod);
+          if (clause.name) jsonImportPaths.set(clause.name.text, { filePath: jsonAbs, propName: null });
+          if (clause.namedBindings && ts.isNamespaceImport(clause.namedBindings)) {
+            jsonImportPaths.set(clause.namedBindings.name.text, { filePath: jsonAbs, propName: null });
+          } else if (clause.namedBindings && ts.isNamedImports(clause.namedBindings)) {
+            for (const el of clause.namedBindings.elements) {
+              const impName = el.propertyName ? el.propertyName.text : el.name.text;
+              jsonImportPaths.set(el.name.text, { filePath: jsonAbs, propName: impName });
+            }
+          }
+          continue;
+        }
+
+        if (FLAGSMITH_MODULE_RE.test(mod)) {
+          if (clause.name) localInstances.add(clause.name.text);
+          if (clause.namedBindings && ts.isNamedImports(clause.namedBindings)) {
+            for (const el of clause.namedBindings.elements) {
+              if (el.isTypeOnly) continue;
+              const imported = el.propertyName ? el.propertyName.text : el.name.text;
+              const local = el.name.text;
+              if (imported === "createFlagsmithInstance" || imported === "useFlagsmith") {
+                localFactories.add(local);
+              } else if (imported === "Flagsmith") {
+                localClasses.add(local);
+              }
+            }
+          }
+        } else {
+          const targetFilePath = resolveRelativeSourceFile(filePath, mod, parsedFileSet);
+          if (targetFilePath) {
+            if (clause.name) {
+              importedProjectSymbols.set(clause.name.text, {
+                targetFilePath,
+                exportName: "default",
+              });
+            }
+            if (clause.namedBindings && ts.isNamedImports(clause.namedBindings)) {
+              for (const el of clause.namedBindings.elements) {
+                if (el.isTypeOnly) continue;
+                const imported = el.propertyName ? el.propertyName.text : el.name.text;
+                importedProjectSymbols.set(el.name.text, {
+                  targetFilePath,
+                  exportName: imported,
+                });
+              }
             }
           }
         }
@@ -1163,6 +1725,7 @@ function buildProjectExportIndex(parsedFiles) {
         for (const decl of stmt.declarationList.declarations) {
           if (!ts.isIdentifier(decl.name) || !decl.initializer) continue;
           const init = unwrapExpr(decl.initializer);
+          exportsMap.set(decl.name.text, { expr: init, filePath: normPath, sourceFile });
           if (
             (ts.isCallExpression(init) &&
               ts.isIdentifier(init.expression) &&
@@ -1175,11 +1738,50 @@ function buildProjectExportIndex(parsedFiles) {
             exportedInstanceNames.add(decl.name.text);
           }
         }
+      } else if (ts.isExportAssignment(stmt) && !stmt.isExportEquals) {
+        exportsMap.set("default", {
+          expr: unwrapExpr(stmt.expression),
+          filePath: normPath,
+          sourceFile,
+        });
+      } else if (
+        ts.isExportDeclaration(stmt) &&
+        !stmt.moduleSpecifier &&
+        stmt.exportClause &&
+        ts.isNamedExports(stmt.exportClause)
+      ) {
+        for (const el of stmt.exportClause.elements) {
+          const localName = el.propertyName ? el.propertyName.text : el.name.text;
+          const exportName = el.name.text;
+          if (topConsts.has(localName)) {
+            exportsMap.set(exportName, {
+              expr: topConsts.get(localName),
+              filePath: normPath,
+              sourceFile,
+            });
+          }
+        }
       }
     }
+
+    exportedValuesByFile.set(normPath, exportsMap);
+    fileContextByPath.set(normPath, {
+      localConstBindings: topConsts,
+      localConstDecls: topDecls,
+      jsonImportPaths,
+      importedProjectSymbols,
+      localFunctions,
+      sourceFile,
+    });
   }
 
-  return { exportedContainerTypes, exportedInstanceNames };
+  return {
+    exportedContainerTypes,
+    exportedInstanceNames,
+    exportedValuesByFile,
+    fileContextByPath,
+    parsedFileSet,
+  };
 }
 
 function findEnclosingScope(node) {
@@ -1204,7 +1806,7 @@ function getLineNumber(sourceFile, node) {
   return sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
 }
 
-function scanSingleFile(filePath, sourceFile, projectIndex) {
+function scanSingleFile(filePath, sourceFile, projectIndex, jsonCache = new Map()) {
   const relFile = toPosixRelative(filePath);
 
   const flagsmithNamespaces = new Set();
@@ -1215,9 +1817,10 @@ function scanSingleFile(filePath, sourceFile, projectIndex) {
   const providerNames = new Set();
   const useFlagsNames = new Set();
   const localConstBindings = new Map();
-  const jsonImportNames = new Set();
-  const typedParamDefaults = new Set();
-  const mutatedObjectVars = new Set();
+  const localConstDecls = new Map();
+  const jsonImportPaths = new Map();
+  const importedProjectSymbols = new Map();
+  const localFunctions = new Map();
   const typedVars = new Map();
   const localInterfaces = collectInterfacePropertyTypes(sourceFile);
   const containerTypes = new Map(projectIndex.exportedContainerTypes);
@@ -1245,12 +1848,14 @@ function scanSingleFile(filePath, sourceFile, projectIndex) {
       if (!clause) continue;
 
       if (mod.endsWith(".json") && !clause.isTypeOnly) {
-        if (clause.name) jsonImportNames.add(clause.name.text);
+        const jsonAbs = path.resolve(path.dirname(filePath), mod);
+        if (clause.name) jsonImportPaths.set(clause.name.text, { filePath: jsonAbs, propName: null });
         if (clause.namedBindings && ts.isNamespaceImport(clause.namedBindings)) {
-          jsonImportNames.add(clause.namedBindings.name.text);
+          jsonImportPaths.set(clause.namedBindings.name.text, { filePath: jsonAbs, propName: null });
         } else if (clause.namedBindings && ts.isNamedImports(clause.namedBindings)) {
           for (const el of clause.namedBindings.elements) {
-            jsonImportNames.add(el.name.text);
+            const impName = el.propertyName ? el.propertyName.text : el.name.text;
+            jsonImportPaths.set(el.name.text, { filePath: jsonAbs, propName: impName });
           }
         }
         continue;
@@ -1293,16 +1898,41 @@ function scanSingleFile(filePath, sourceFile, projectIndex) {
             }
           }
         }
-      } else if (clause.namedBindings && ts.isNamedImports(clause.namedBindings) && !clause.isTypeOnly) {
-        for (const el of clause.namedBindings.elements) {
-          if (el.isTypeOnly) continue;
-          const imported = el.propertyName ? el.propertyName.text : el.name.text;
-          const local = el.name.text;
-          if (projectIndex.exportedInstanceNames.has(imported)) {
-            flagsmithInstances.add(local);
+      } else if (!clause.isTypeOnly) {
+        const targetFilePath = resolveRelativeSourceFile(
+          filePath,
+          mod,
+          projectIndex.parsedFileSet
+        );
+        if (targetFilePath) {
+          if (clause.name) {
+            importedProjectSymbols.set(clause.name.text, {
+              targetFilePath,
+              exportName: "default",
+            });
           }
-          if (projectIndex.exportedContainerTypes.has(imported)) {
-            containerTypes.set(local, projectIndex.exportedContainerTypes.get(imported));
+          if (clause.namedBindings && ts.isNamedImports(clause.namedBindings)) {
+            for (const el of clause.namedBindings.elements) {
+              if (el.isTypeOnly) continue;
+              const imported = el.propertyName ? el.propertyName.text : el.name.text;
+              importedProjectSymbols.set(el.name.text, {
+                targetFilePath,
+                exportName: imported,
+              });
+            }
+          }
+        }
+        if (clause.namedBindings && ts.isNamedImports(clause.namedBindings)) {
+          for (const el of clause.namedBindings.elements) {
+            if (el.isTypeOnly) continue;
+            const imported = el.propertyName ? el.propertyName.text : el.name.text;
+            const local = el.name.text;
+            if (projectIndex.exportedInstanceNames.has(imported)) {
+              flagsmithInstances.add(local);
+            }
+            if (projectIndex.exportedContainerTypes.has(imported)) {
+              containerTypes.set(local, projectIndex.exportedContainerTypes.get(imported));
+            }
           }
         }
       }
@@ -1346,7 +1976,7 @@ function scanSingleFile(filePath, sourceFile, projectIndex) {
     return false;
   };
 
-  const recordTypedBinding = (nameNode, typeNode, isParam = false) => {
+  const recordTypedBinding = (nameNode, typeNode) => {
     if (!typeNode) return;
     if (ts.isIdentifier(nameNode)) {
       const typeName = getTypeName(typeNode);
@@ -1357,20 +1987,14 @@ function scanSingleFile(filePath, sourceFile, projectIndex) {
           typedVars.set(nameNode.text, typeName);
         }
       }
-      if (isParam && isDefaultMapTypeNode(typeNode)) {
-        typedParamDefaults.add(nameNode.text);
-      }
     } else if (ts.isObjectBindingPattern(nameNode)) {
       let propTypeLookup = null;
-      let rawPropNodes = null;
       if (ts.isTypeLiteralNode(typeNode)) {
         propTypeLookup = new Map();
-        rawPropNodes = new Map();
         for (const member of typeNode.members) {
           if (ts.isPropertySignature(member) && member.type) {
             const pName = getPropertyNameText(member.name);
             const pType = getTypeName(member.type);
-            if (pName) rawPropNodes.set(pName, member.type);
             if (pName && pType) propTypeLookup.set(pName, pType);
           }
         }
@@ -1380,18 +2004,14 @@ function scanSingleFile(filePath, sourceFile, projectIndex) {
           propTypeLookup = localInterfaces.get(ifaceName);
         }
       }
+      if (!propTypeLookup) return;
       for (const el of nameNode.elements) {
         if (!ts.isIdentifier(el.name)) continue;
         const propKey = el.propertyName
           ? getPropertyNameText(el.propertyName)
           : el.name.text;
         const localName = el.name.text;
-        if (isParam && rawPropNodes && propKey && rawPropNodes.has(propKey)) {
-          if (isDefaultMapTypeNode(rawPropNodes.get(propKey))) {
-            typedParamDefaults.add(localName);
-          }
-        }
-        const propType = propKey && propTypeLookup ? propTypeLookup.get(propKey) : null;
+        const propType = propKey ? propTypeLookup.get(propKey) : null;
         if (!propType) continue;
         if (FLAGSMITH_TYPE_NAMES.has(propType)) {
           flagsmithInstances.add(localName);
@@ -1457,11 +2077,15 @@ function scanSingleFile(filePath, sourceFile, projectIndex) {
     return isFlagsmithReceiver(inner.expression.expression);
   }
 
-  // 2. Collect bindings, class fields, require() calls, const objects, mutated vars, and typed params
+  // 2. Collect bindings, class fields, require() calls, const objects, and local helpers
   const collectBindings = (node) => {
+    if (ts.isFunctionDeclaration(node) && node.name && node.body) {
+      localFunctions.set(node.name.text, node);
+    }
+
     if (ts.isVariableDeclaration(node)) {
       if (node.type) {
-        recordTypedBinding(node.name, node.type, false);
+        recordTypedBinding(node.name, node.type);
       }
 
       if (node.initializer) {
@@ -1475,11 +2099,20 @@ function scanSingleFile(filePath, sourceFile, projectIndex) {
         ) {
           const mod = getStringLiteralValue(init.arguments[0]);
           if (mod && mod.endsWith(".json")) {
+            const jsonAbs = path.resolve(path.dirname(filePath), mod);
             if (ts.isIdentifier(node.name)) {
-              jsonImportNames.add(node.name.text);
+              jsonImportPaths.set(node.name.text, { filePath: jsonAbs, propName: null });
             } else if (ts.isObjectBindingPattern(node.name)) {
               for (const el of node.name.elements) {
-                if (ts.isIdentifier(el.name)) jsonImportNames.add(el.name.text);
+                if (ts.isIdentifier(el.name)) {
+                  const impName = el.propertyName
+                    ? getPropertyNameText(el.propertyName)
+                    : el.name.text;
+                  jsonImportPaths.set(el.name.text, {
+                    filePath: jsonAbs,
+                    propName: impName,
+                  });
+                }
               }
             }
           } else if (mod && FLAGSMITH_MODULE_RE.test(mod)) {
@@ -1512,12 +2145,44 @@ function scanSingleFile(filePath, sourceFile, projectIndex) {
                 }
               }
             }
+          } else if (mod) {
+            const targetFilePath = resolveRelativeSourceFile(
+              filePath,
+              mod,
+              projectIndex.parsedFileSet
+            );
+            if (targetFilePath) {
+              if (ts.isIdentifier(node.name)) {
+                importedProjectSymbols.set(node.name.text, {
+                  targetFilePath,
+                  exportName: "default",
+                });
+              } else if (ts.isObjectBindingPattern(node.name)) {
+                for (const el of node.name.elements) {
+                  if (!ts.isIdentifier(el.name)) continue;
+                  const impName = el.propertyName
+                    ? getPropertyNameText(el.propertyName)
+                    : el.name.text;
+                  importedProjectSymbols.set(el.name.text, {
+                    targetFilePath,
+                    exportName: impName,
+                  });
+                }
+              }
+            }
           }
         }
 
         if (ts.isIdentifier(node.name)) {
+          localConstDecls.set(node.name.text, node);
           if (node.parent && (node.parent.flags & ts.NodeFlags.Const)) {
             localConstBindings.set(node.name.text, init);
+            if (
+              (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) &&
+              init.body
+            ) {
+              localFunctions.set(node.name.text, init);
+            }
           }
           if (
             isFactoryCall(init) ||
@@ -1559,21 +2224,11 @@ function scanSingleFile(filePath, sourceFile, projectIndex) {
       }
     }
 
-    // Assignments (`client = ...`, `this.client = ...`, or object mutation `obj[k] = ...`)
+    // Assignments (`client = ...`, `this.client = ...`)
     if (
       ts.isBinaryExpression(node) &&
       node.operatorToken.kind === ts.SyntaxKind.EqualsToken
     ) {
-      if (
-        ts.isElementAccessExpression(node.left) ||
-        ts.isPropertyAccessExpression(node.left)
-      ) {
-        const target = unwrapExpr(node.left.expression);
-        if (ts.isIdentifier(target)) {
-          mutatedObjectVars.add(target.text);
-        }
-      }
-
       if (
         isFactoryCall(node.right) ||
         isFlagsmithNewExpr(node.right) ||
@@ -1593,24 +2248,9 @@ function scanSingleFile(filePath, sourceFile, projectIndex) {
       }
     }
 
-    // Object.assign(obj, ...)
-    if (
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      ts.isIdentifier(node.expression.expression) &&
-      node.expression.expression.text === "Object" &&
-      node.expression.name.text === "assign" &&
-      node.arguments.length >= 1
-    ) {
-      const first = unwrapExpr(node.arguments[0]);
-      if (ts.isIdentifier(first)) {
-        mutatedObjectVars.add(first.text);
-      }
-    }
-
     if (ts.isParameter(node)) {
       if (node.type) {
-        recordTypedBinding(node.name, node.type, true);
+        recordTypedBinding(node.name, node.type);
         // Constructor parameter property: `constructor(private client: IFlagsmith)`
         const isPropParam = node.modifiers?.some(
           (m) =>
@@ -1638,9 +2278,12 @@ function scanSingleFile(filePath, sourceFile, projectIndex) {
 
   const defaultsCtx = {
     localConstBindings,
-    jsonImportNames,
-    typedParamDefaults,
-    mutatedObjectVars,
+    localConstDecls,
+    jsonImportPaths,
+    importedProjectSymbols,
+    localFunctions,
+    projectIndex,
+    jsonCache,
     sourceFile,
   };
 
@@ -2167,6 +2810,7 @@ export function scanCodebase(dir) {
   });
 
   const projectIndex = buildProjectExportIndex(parsedFiles);
+  const jsonCache = new Map();
 
   let totalInits = 0;
   let totalCalls = 0;
@@ -2178,7 +2822,7 @@ export function scanCodebase(dir) {
   const unverified = [];
 
   for (const { filePath, sourceFile } of parsedFiles) {
-    const res = scanSingleFile(filePath, sourceFile, projectIndex);
+    const res = scanSingleFile(filePath, sourceFile, projectIndex, jsonCache);
     totalInits += res.totalInits;
     totalCalls += res.totalCalls;
     unprotectedInits.push(...res.unprotectedInits);

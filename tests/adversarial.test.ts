@@ -459,3 +459,327 @@ export async function boot() {
     }
   });
 });
+
+describe("Phase 5.5 defaultFlags resolution and extra scanner/verifier tests", () => {
+  function runTempCase(
+    files: Record<string, string>,
+    snapshotObj: { flags: Record<string, { id?: number; enabled: boolean; value: unknown }> },
+    liveFlags: Array<{ name: string; enabled: boolean; value: unknown }>,
+    smokeCmd?: string
+  ) {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "fos-p55-"));
+    try {
+      const srcDir = path.join(tmpDir, "src");
+      fs.mkdirSync(srcDir, { recursive: true });
+      for (const [rel, content] of Object.entries(files)) {
+        const full = path.join(tmpDir, rel);
+        fs.mkdirSync(path.dirname(full), { recursive: true });
+        fs.writeFileSync(full, content, "utf8");
+      }
+      const snapPath = path.join(tmpDir, "public", "flags.json");
+      fs.mkdirSync(path.dirname(snapPath), { recursive: true });
+      fs.writeFileSync(snapPath, JSON.stringify(snapshotObj), "utf8");
+
+      const livePath = path.join(tmpDir, "live.json");
+      fs.writeFileSync(livePath, JSON.stringify(liveFlags), "utf8");
+
+      const driftRes = spawnSync(
+        process.execPath,
+        [CHECK_DRIFT, "--src", srcDir, "--snapshot", snapPath, "--live-file", livePath],
+        { cwd: ROOT_DIR, encoding: "utf8" }
+      );
+      const verifyArgs = [VERIFY_OUTAGE, "--src", srcDir, "--snapshot", snapPath];
+      if (smokeCmd) verifyArgs.push("--smoke", smokeCmd);
+      const verifyRes = spawnSync(process.execPath, verifyArgs, {
+        cwd: ROOT_DIR,
+        encoding: "utf8",
+      });
+
+      return {
+        drift: {
+          status: driftRes.status,
+          json: parseJsonSafe<DriftJson>(driftRes.stdout ?? ""),
+        },
+        verify: {
+          status: verifyRes.status,
+          json: parseJsonSafe<VerifyJson>(verifyRes.stdout ?? ""),
+        },
+      };
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
+
+  it("2a) imported snapshot JSON (snapshot.flags) is verified and coverage-checked", () => {
+    const okCase = runTempCase(
+      {
+        "src/app.ts": `import { createFlagsmithInstance } from "flagsmith/isomorphic";
+import snapshot from "../public/flags.json";
+export async function boot(environmentID: string) {
+  const client = createFlagsmithInstance();
+  try { await client.init({ environmentID, defaultFlags: snapshot.flags }); } catch {}
+  return client.getValue("promo") ?? "";
+}
+`,
+      },
+      { flags: { promo: { id: 1, enabled: true, value: "SAVE10" } } },
+      [{ name: "promo", enabled: true, value: "SAVE10" }]
+    );
+    expect(okCase.drift.json?.unverified).toEqual([]);
+    expect(okCase.drift.json?.uncoveredFlags).toEqual([]);
+    expect(okCase.verify.status).toBe(0);
+    expect(okCase.verify.json?.passed).toBe(true);
+
+    const uncoveredCase = runTempCase(
+      {
+        "src/app.ts": `import { createFlagsmithInstance } from "flagsmith/isomorphic";
+import snapshot from "../public/flags.json";
+export async function boot(environmentID: string) {
+  const client = createFlagsmithInstance();
+  try { await client.init({ environmentID, defaultFlags: snapshot.flags }); } catch {}
+  return client.getValue("missing_from_json") ?? "";
+}
+`,
+      },
+      { flags: { promo: { id: 1, enabled: true, value: "SAVE10" } } },
+      [
+        { name: "promo", enabled: true, value: "SAVE10" },
+        { name: "missing_from_json", enabled: true, value: "X" },
+      ]
+    );
+    expect(uncoveredCase.drift.json?.uncoveredFlags?.map((f) => f.name)).toEqual([
+      "missing_from_json",
+    ]);
+    expect(uncoveredCase.verify.status).not.toBe(0);
+    expect(uncoveredCase.verify.json?.passed).toBe(false);
+
+    const emptyJsonCase = runTempCase(
+      {
+        "src/empty.json": `{"flags":{}}`,
+        "src/app.ts": `import { createFlagsmithInstance } from "flagsmith/isomorphic";
+import emptySnap from "./empty.json";
+export async function boot(environmentID: string) {
+  const client = createFlagsmithInstance();
+  try { await client.init({ environmentID, defaultFlags: emptySnap.flags }); } catch {}
+  return client.getValue("promo") ?? "";
+}
+`,
+      },
+      { flags: { promo: { id: 1, enabled: true, value: "SAVE10" } } },
+      [{ name: "promo", enabled: true, value: "SAVE10" }]
+    );
+    expect(emptyJsonCase.drift.json?.unprotectedInits[0]?.reasons).toContain(
+      "empty_defaults"
+    );
+    expect(emptyJsonCase.verify.status).not.toBe(0);
+    expect(emptyJsonCase.verify.json?.passed).toBe(false);
+  });
+
+  it("2b) traceable helper building defaults from snapshot is verified, opaque helper is unverified", () => {
+    const traceableLoop = runTempCase(
+      {
+        "src/app.ts": `import { createFlagsmithInstance } from "flagsmith/isomorphic";
+import snapshot from "../public/flags.json";
+function buildDefaults(flagsMap: Record<string, { enabled: boolean; value: unknown }>) {
+  const out: Record<string, { id: number; enabled: boolean; value: unknown }> = {};
+  let idx = 1;
+  for (const [k, v] of Object.entries(flagsMap)) {
+    out[k] = { id: idx++, enabled: v.enabled, value: v.value };
+  }
+  return out;
+}
+export async function boot(environmentID: string) {
+  const client = createFlagsmithInstance();
+  try { await client.init({ environmentID, defaultFlags: buildDefaults(snapshot.flags) }); } catch {}
+  return client.getValue("promo") ?? "";
+}
+`,
+      },
+      { flags: { promo: { id: 1, enabled: true, value: "SAVE10" } } },
+      [{ name: "promo", enabled: true, value: "SAVE10" }]
+    );
+    expect(traceableLoop.drift.json?.unverified).toEqual([]);
+    expect(traceableLoop.drift.json?.uncoveredFlags).toEqual([]);
+    expect(traceableLoop.verify.status).toBe(0);
+    expect(traceableLoop.verify.json?.passed).toBe(true);
+
+    const traceableFromEntries = runTempCase(
+      {
+        "src/app.ts": `import { createFlagsmithInstance } from "flagsmith/isomorphic";
+import snapshot from "../public/flags.json";
+const makeDefaults = () => Object.fromEntries(Object.entries(snapshot.flags));
+export async function boot(environmentID: string) {
+  const client = createFlagsmithInstance();
+  try { await client.init({ environmentID, defaultFlags: makeDefaults() }); } catch {}
+  return client.getValue("promo") ?? "";
+}
+`,
+      },
+      { flags: { promo: { id: 1, enabled: true, value: "SAVE10" } } },
+      [{ name: "promo", enabled: true, value: "SAVE10" }]
+    );
+    expect(traceableFromEntries.drift.json?.unverified).toEqual([]);
+    expect(traceableFromEntries.verify.status).toBe(0);
+    expect(traceableFromEntries.verify.json?.passed).toBe(true);
+
+    const opaqueHelper = runTempCase(
+      {
+        "src/helper.ts": `export function getRemoteDefaults() { return {}; }`,
+        "src/app.ts": `import { createFlagsmithInstance } from "flagsmith/isomorphic";
+import { getRemoteDefaults } from "./helper";
+export async function boot(environmentID: string) {
+  const client = createFlagsmithInstance();
+  try { await client.init({ environmentID, defaultFlags: getRemoteDefaults() }); } catch {}
+  return client.getValue("promo") ?? "";
+}
+`,
+      },
+      { flags: { promo: { id: 1, enabled: true, value: "SAVE10" } } },
+      [{ name: "promo", enabled: true, value: "SAVE10" }]
+    );
+    expect(opaqueHelper.drift.json?.unverified?.map((u) => u.kind)).toContain(
+      "unverified_defaults"
+    );
+    expect(opaqueHelper.verify.status).not.toBe(0);
+    expect(opaqueHelper.verify.json?.passed).toBe(false);
+  });
+
+  it("2c) function parameter with no resolvable source is unverified and verify-outage fails", () => {
+    const paramCase = runTempCase(
+      {
+        "src/app.ts": `import { createFlagsmithInstance } from "flagsmith/isomorphic";
+import type { IFlags } from "flagsmith/types";
+export async function boot(environmentID: string, defaultFlags: IFlags) {
+  const client = createFlagsmithInstance();
+  try { await client.init({ environmentID, defaultFlags }); } catch {}
+  return client.getValue("promo") ?? "";
+}
+`,
+      },
+      { flags: { promo: { id: 1, enabled: true, value: "SAVE10" } } },
+      [{ name: "promo", enabled: true, value: "SAVE10" }]
+    );
+    expect(paramCase.drift.json?.unverified?.map((u) => u.kind)).toContain(
+      "unverified_defaults"
+    );
+    expect(paramCase.verify.status).not.toBe(0);
+    expect(paramCase.verify.json?.passed).toBe(false);
+    expect(paramCase.verify.json?.appCodeScan.unverified?.length).toBeGreaterThan(0);
+  });
+
+  it("2d) empty object imported from another file fails as empty_defaults", () => {
+    const crossEmpty = runTempCase(
+      {
+        "src/empty.ts": `export const EMPTY = {};`,
+        "src/app.ts": `import { createFlagsmithInstance } from "flagsmith/isomorphic";
+import { EMPTY } from "./empty";
+export async function boot(environmentID: string) {
+  const client = createFlagsmithInstance();
+  try { await client.init({ environmentID, defaultFlags: EMPTY }); } catch {}
+  return client.getValue("promo") ?? "";
+}
+`,
+      },
+      { flags: { promo: { id: 1, enabled: true, value: "SAVE10" } } },
+      [{ name: "promo", enabled: true, value: "SAVE10" }]
+    );
+    expect(crossEmpty.drift.json?.unprotectedInits[0]?.reasons).toContain(
+      "empty_defaults"
+    );
+    expect(crossEmpty.verify.status).not.toBe(0);
+    expect(crossEmpty.verify.json?.passed).toBe(false);
+  });
+
+  it("3a) const v = getValue(..) used once with ?? and once unguarded is flagged", () => {
+    const mixedOrder1 = runTempCase(
+      {
+        "src/app.ts": `import flagsmith from "flagsmith/isomorphic";
+import snapshot from "../public/flags.json";
+export async function boot(environmentID: string) {
+  try { await flagsmith.init({ environmentID, defaultFlags: snapshot.flags }); } catch {}
+  const v = flagsmith.getValue("promo");
+  const safe = v ?? "d";
+  const raw = v;
+  return { safe, raw };
+}
+`,
+      },
+      { flags: { promo: { id: 1, enabled: true, value: "SAVE10" } } },
+      [{ name: "promo", enabled: true, value: "SAVE10" }]
+    );
+    expect(mixedOrder1.drift.json?.summary.unprotectedCalls).toBe(1);
+    expect(mixedOrder1.verify.status).not.toBe(0);
+    expect(mixedOrder1.verify.json?.passed).toBe(false);
+  });
+
+  it("3b) non-Flagsmith cart.getValue('currency') is excluded from uncoveredFlags and unknownFlags", () => {
+    const nonFs = runTempCase(
+      {
+        "src/app.ts": `import flagsmith from "flagsmith/isomorphic";
+import snapshot from "../public/flags.json";
+const cart = { getValue: (k: string) => k };
+export async function boot(environmentID: string) {
+  try { await flagsmith.init({ environmentID, defaultFlags: snapshot.flags }); } catch {}
+  const currency = cart.getValue("currency");
+  const promo = flagsmith.getValue("promo") ?? "";
+  return { currency, promo };
+}
+`,
+      },
+      { flags: { promo: { id: 1, enabled: true, value: "SAVE10" } } },
+      [{ name: "promo", enabled: true, value: "SAVE10" }]
+    );
+    expect(nonFs.drift.json?.uncoveredFlags).toEqual([]);
+    expect(nonFs.drift.json?.unknownFlags).toEqual([]);
+    expect(nonFs.drift.json?.summary.unprotectedCalls).toBe(0);
+    expect(nonFs.verify.status).toBe(0);
+    expect(nonFs.verify.json?.passed).toBe(true);
+  });
+
+  it("3c) this.client assigned inside a class constructor is detected", () => {
+    const ctorClient = runTempCase(
+      {
+        "src/service.ts": `import { createFlagsmithInstance } from "flagsmith/isomorphic";
+export class S {
+  private client: ReturnType<typeof createFlagsmithInstance>;
+  constructor() {
+    this.client = createFlagsmithInstance();
+  }
+  async boot(environmentID: string) {
+    await this.client.init({ environmentID });
+    return this.client.getValue("promo");
+  }
+}
+`,
+      },
+      { flags: { promo: { id: 1, enabled: true, value: "SAVE10" } } },
+      [{ name: "promo", enabled: true, value: "SAVE10" }]
+    );
+    expect(ctorClient.drift.json?.summary.totalInits).toBe(1);
+    expect(ctorClient.drift.json?.summary.unprotectedInits).toBe(1);
+    expect(ctorClient.drift.json?.summary.unprotectedCalls).toBe(1);
+    expect(ctorClient.verify.status).not.toBe(0);
+    expect(ctorClient.verify.json?.passed).toBe(false);
+  });
+
+  it("4) verify-outage report includes the exact smoke command that ran", () => {
+    const smokeCmd = 'node -e "process.exit(0)"';
+    const okSmoke = runTempCase(
+      {
+        "src/app.ts": `import flagsmith from "flagsmith/isomorphic";
+import snapshot from "../public/flags.json";
+export async function boot(environmentID: string) {
+  try { await flagsmith.init({ environmentID, defaultFlags: snapshot.flags }); } catch {}
+  return flagsmith.getValue("promo") ?? "";
+}
+`,
+      },
+      { flags: { promo: { id: 1, enabled: true, value: "SAVE10" } } },
+      [{ name: "promo", enabled: true, value: "SAVE10" }],
+      smokeCmd
+    );
+    expect(okSmoke.verify.status).toBe(0);
+    expect(okSmoke.verify.json?.appRuntime).toBe("passed");
+    expect(okSmoke.verify.json?.smoke?.command).toBe(smokeCmd);
+  });
+});

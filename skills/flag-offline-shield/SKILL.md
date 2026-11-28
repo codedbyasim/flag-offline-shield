@@ -4,7 +4,7 @@ description: Audits JS/TS repos for missing Flagsmith offline fallbacks and snap
 ---
 # Flag Offline Shield
 
-Resolve `SKILL_DIR` to the folder containing this `SKILL.md`. All paths below are relative to `SKILL_DIR`; this skill does not depend on host npm scripts.
+Resolve `SKILL_DIR` to the folder containing this `SKILL.md`. All paths below are relative to `SKILL_DIR`; no dependency on host npm scripts.
 
 ## Dependencies
 - `@flagsmith/cli` v2+ (`npm install -g @flagsmith/cli`), authenticated (`flagsmith login` or `FLAGSMITH_API_KEY`), bound via `flagsmith init` (`flagsmith.json`)
@@ -14,7 +14,7 @@ Resolve `SKILL_DIR` to the folder containing this `SKILL.md`. All paths below ar
 
 ## Mandatory Safety & Token Rules
 1. **Low-token CLI:** `scripts/check-drift.mjs` (and `scripts/audit-flags.sh`) run `flagsmith flag list --json --jq '[.[] | {name: .feature, enabled, value}]'` and emit single-line JSON. Never dump unfiltered JSON.
-2. **CLI v2.0.0 exit-0 guard:** The npm wrapper can exit `0` on failure. Never redirect `flagsmith eval --js > public/flags.json`. Always use the bundled scripts, which validate stdout and exit non-zero on invalid output.
+2. **CLI v2.0.0 exit-0 guard:** The npm wrapper can exit `0` on failure. Never redirect `flagsmith eval --js > public/flags.json`. Always use bundled scripts, which validate stdout and exit non-zero on invalid output.
 3. **Two Human Approval Gates:** STOP at Gate #1 (before branching/editing) and Gate #2 (after showing full `git diff` and verification results, before commit/push/PR).
 4. **Read-only on live flags:** Never run `flag enable`, `flag disable`, `flag update`, or `flag delete`.
 5. **`environment document` warning:** Exports server-side data (segments, rules, server-only flags). **NEVER commit** its output to a public repo or `public/`.
@@ -45,7 +45,8 @@ node "$SKILL_DIR/scripts/bake-snapshot.mjs" --out ./public/flags.json
 ```
 
 ### 6. Patch Code
-- Wire non-empty `defaultFlags` from `public/flags.json` (or `serverState`/`options.defaultFlags` on `<FlagsmithProvider>`) into every init in `unprotectedInits`, and catch rejections (`try { await client.init(...); } catch {}` or `.catch(() => {})` on fire-and-forget `init()`), because `flagsmith/isomorphic` rejects on network failure even with `defaultFlags`.
+- Recommended verified pattern: import `snapshot` from `../public/flags.json` and pass `defaultFlags: snapshot.flags` (or a same-file helper mapping `Object.entries(snapshot.flags)` if `IFlags` needs numeric `id`) or `<FlagsmithProvider options={{ defaultFlags: snapshot.flags }}>`. Do not pass `defaultFlags` as an unresolvable parameter or opaque helper (reported as `unverified`).
+- Catch `init()` rejections (`try { await client.init(...); } catch {}` or `.catch(() => {})`), as `flagsmith/isomorphic` rejects on network failure even with `defaultFlags`.
 - Add neutral inline fallbacks (`?? ""`, `?? 0`, or `{ fallback: ... }`) to `unprotectedCalls`. Never write no-op `hasFeature(...) ?? false` or fake promo copy.
 - Ensure all literal flags read in code exist in `public/flags.json`, and resolve any `unknownFlags` or `unverified` items.
 
@@ -54,7 +55,7 @@ node "$SKILL_DIR/scripts/bake-snapshot.mjs" --out ./public/flags.json
 node "$SKILL_DIR/scripts/verify-outage.mjs" --src ./src --snapshot ./public/flags.json --smoke "npm test"
 node "$SKILL_DIR/scripts/check-drift.mjs" --src ./src --snapshot ./public/flags.json --fail-on-findings
 ```
-Omit `--smoke` if the repo has no outage test (`appRuntime` becomes `"not_run"`; pass `--verbose` only for `notCovered`). Confirm `verify-outage.mjs` returns `passed: true`, `sdkAndStaticCheck: "passed"`, `appRuntime: "passed"` (if `--smoke` given), and `check-drift.mjs --fail-on-findings` exits `0`. Run repo typecheck/lint if present.
+Omit `--smoke` if the repo has no outage test (`appRuntime: "not_run"`; `--verbose` adds `notCovered`). When `--smoke` runs, the report includes `smoke.command`; `appRuntime: "passed"` only means that command exited `0` (pair `--src` with a test exercising the same code against `FLAGSMITH_OUTAGE_URL`). Confirm `passed: true`, `sdkAndStaticCheck: "passed"`, and `check-drift.mjs --fail-on-findings` exits `0`. Run typecheck/lint if present.
 
 ### 8. Show Full Diff & Results
 Show `git status --short`, full `git diff`, and exact outputs/exit codes from Step 7.
