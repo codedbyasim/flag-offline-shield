@@ -67,6 +67,9 @@ describe("TypeScript AST Drift & Fallback Scanner (check-drift.mjs)", () => {
       unprotectedInits: 1,
       totalCalls: 3,
       unprotectedCalls: 1,
+      uncoveredFlags: 1,
+      unknownFlags: 1,
+      unverified: 0,
     });
 
     // Only non-IN_SYNC rows appear in drift (dark_mode_v2 is IN_SYNC so excluded)

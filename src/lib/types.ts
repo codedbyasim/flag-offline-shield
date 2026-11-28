@@ -28,6 +28,22 @@ export interface SdkInitFinding {
   file: string;
   line: number;
   init: string;
+  reasons?: string[];
+  reason: string;
+}
+
+export interface FlagCoverageFinding {
+  name: string;
+  file: string;
+  line: number;
+  call: string;
+  reason?: string;
+}
+
+export interface UnverifiedFinding {
+  file: string;
+  line: number;
+  kind: string;
   reason: string;
 }
 
@@ -40,6 +56,9 @@ export interface AuditSummary {
   unprotectedInits: number;
   totalCalls: number;
   unprotectedCalls: number;
+  uncoveredFlags?: number;
+  unknownFlags?: number;
+  unverified?: number;
 }
 
 export interface AuditReport {
@@ -50,6 +69,9 @@ export interface AuditReport {
   drift: FlagDriftItem[];
   unprotectedInits: SdkInitFinding[];
   unprotectedCalls: CallSiteFinding[];
+  uncoveredFlags?: FlagCoverageFinding[];
+  unknownFlags?: FlagCoverageFinding[];
+  unverified?: UnverifiedFinding[];
   cliError?: string;
   auditedAt?: string;
 }

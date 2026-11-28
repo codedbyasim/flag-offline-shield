@@ -1,4 +1,6 @@
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -105,6 +107,7 @@ interface DriftJson {
   }>;
   uncoveredFlags?: Array<{ name: string }>;
   unknownFlags?: Array<{ name: string }>;
+  unverified?: Array<{ kind: string; reason: string }>;
 }
 
 interface VerifyJson {
@@ -233,5 +236,146 @@ describe("Adversarial scanner and verifier cases", () => {
     const verify = runVerify<VerifyJson>("case-g-spread-config");
     expect(verify.status).toBe(0);
     expect(verify.json?.passed).toBe(true);
+  });
+});
+
+describe("Scanner Phase 2 edge cases and --fail-on-findings", () => {
+  function runTempDrift(
+    files: Record<string, string>,
+    snapshotFlags: Record<string, { id?: number; enabled: boolean; value: unknown }>,
+    liveFlags: Array<{ name: string; enabled: boolean; value: unknown }>,
+    extraArgs: string[] = []
+  ): ScriptResult<DriftJson> {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "fos-p2-"));
+    try {
+      const srcDir = path.join(tmpDir, "src");
+      fs.mkdirSync(srcDir, { recursive: true });
+      for (const [rel, content] of Object.entries(files)) {
+        const full = path.join(srcDir, rel);
+        fs.mkdirSync(path.dirname(full), { recursive: true });
+        fs.writeFileSync(full, content, "utf8");
+      }
+      const snapPath = path.join(tmpDir, "flags.json");
+      fs.writeFileSync(snapPath, JSON.stringify({ flags: snapshotFlags }), "utf8");
+      const livePath = path.join(tmpDir, "live.json");
+      fs.writeFileSync(livePath, JSON.stringify(liveFlags), "utf8");
+
+      const res = spawnSync(
+        process.execPath,
+        [
+          CHECK_DRIFT,
+          "--src",
+          srcDir,
+          "--snapshot",
+          snapPath,
+          "--live-file",
+          livePath,
+          ...extraArgs,
+        ],
+        { cwd: ROOT_DIR, encoding: "utf8" }
+      );
+      return {
+        status: res.status,
+        stdout: res.stdout ?? "",
+        stderr: res.stderr ?? "",
+        json: parseJsonSafe<DriftJson>(res.stdout ?? ""),
+      };
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
+
+  it("flags Case F partial guard when one use of v is guarded and another use is unguarded", () => {
+    const res = runTempDrift(
+      {
+        "app.ts": `import flagsmith from "flagsmith/isomorphic";
+const defaultFlags = { promo: { id: 1, enabled: true, value: "SAVE10" } };
+export async function boot(environmentID: string) {
+  try { await flagsmith.init({ environmentID, defaultFlags }); } catch {}
+  const v = flagsmith.getValue("promo");
+  const safe = v ?? "fallback";
+  const crash = (v as string).toUpperCase();
+  return { safe, crash };
+}
+`,
+      },
+      { promo: { id: 1, enabled: true, value: "SAVE10" } },
+      [{ name: "promo", enabled: true, value: "SAVE10" }]
+    );
+    expect(res.status).toBe(0);
+    expect(res.json?.summary.unprotectedCalls).toBe(1);
+    expect(res.json?.unprotectedCalls[0].flagName).toBe("promo");
+  });
+
+  it("reports opaque config and untracked instance placement under unverified", () => {
+    const res = runTempDrift(
+      {
+        "app.ts": `import { createFlagsmithInstance } from "flagsmith/isomorphic";
+declare const externalConfig: { environmentID: string };
+export async function boot() {
+  const client = createFlagsmithInstance();
+  try { await client.init(externalConfig); } catch {}
+  const box = { nested: createFlagsmithInstance() };
+  return box;
+}
+`,
+      },
+      { promo: { id: 1, enabled: true, value: "SAVE10" } },
+      [{ name: "promo", enabled: true, value: "SAVE10" }]
+    );
+    expect(res.status).toBe(0);
+    expect(res.json?.unverified?.map((u) => u.kind)).toContain("unverified_defaults");
+    expect(res.json?.unverified?.map((u) => u.kind)).toContain("untracked_instance");
+  });
+
+  it("--fail-on-findings exits 2 on findings, 0 when clean, and 1 on tool errors", () => {
+    const dirty = runDrift("case-a-empty-defaults", ["--fail-on-findings"]);
+    expect(dirty.status).toBe(2);
+
+    const clean = runDrift("case-f-next-line-fallback", ["--fail-on-findings"]);
+    expect(clean.status).toBe(0);
+
+    const missingSrc = spawnSync(
+      process.execPath,
+      [
+        CHECK_DRIFT,
+        "--src",
+        path.join(ADVERSARIAL_DIR, "does-not-exist-xyz"),
+        "--snapshot",
+        path.join(ADVERSARIAL_DIR, "case-f-next-line-fallback", "public", "flags.json"),
+        "--live-file",
+        path.join(ADVERSARIAL_DIR, "case-f-next-line-fallback", "live.json"),
+        "--fail-on-findings",
+      ],
+      { cwd: ROOT_DIR, encoding: "utf8" }
+    );
+    expect(missingSrc.status).toBe(1);
+  });
+
+  it("collects Node SDK (flagsmith-nodejs) getEnvironmentFlags() literal flag reads", () => {
+    const res = runTempDrift(
+      {
+        "server.ts": `import Flagsmith from "flagsmith-nodejs";
+const client = new Flagsmith({
+  environmentKey: "ser.key",
+  defaultFlagHandler: () => ({ enabled: false, value: null }),
+});
+export async function check() {
+  const flags = await client.getEnvironmentFlags();
+  const enabled = flags.isFeatureEnabled("node_bool_flag");
+  const val = flags.getFeatureValue("node_val_flag");
+  return { enabled, val };
+}
+`,
+      },
+      { node_bool_flag: { enabled: false, value: null } },
+      [{ name: "node_bool_flag", enabled: false, value: null }]
+    );
+    expect(res.status).toBe(0);
+    expect(res.json?.summary.totalCalls).toBe(2);
+    expect(res.json?.summary.unprotectedCalls).toBe(1);
+    expect(res.json?.unprotectedCalls[0].flagName).toBe("node_val_flag");
+    expect(res.json?.uncoveredFlags?.map((f) => f.name)).toEqual(["node_val_flag"]);
+    expect(res.json?.unknownFlags?.map((f) => f.name)).toEqual(["node_val_flag"]);
   });
 });
