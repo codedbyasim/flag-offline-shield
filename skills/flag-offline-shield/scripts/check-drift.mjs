@@ -2335,6 +2335,12 @@ function scanSingleFile(filePath, sourceFile, projectIndex, jsonCache = new Map(
 
     if (requestedFlags.length === 0) {
       totalCalls += 1;
+      unverified.push({
+        file: relFile,
+        line,
+        kind: "dynamic_flag_key",
+        reason: "useFlags() uses a non-literal flag list; cannot verify offline snapshot coverage",
+      });
       if (!isWrappedInInlineFallback(callNode)) {
         unprotectedCalls.push({
           file: relFile,
@@ -2737,7 +2743,16 @@ function scanSingleFile(filePath, sourceFile, projectIndex, jsonCache = new Map(
           totalCalls += 1;
           const line = getLineNumber(sourceFile, node);
           const flagName = getStringLiteralValue(node.arguments[0]);
-          recordReferencedFlag(flagName, line, methodName);
+          if (flagName === null) {
+            unverified.push({
+              file: relFile,
+              line,
+              kind: "dynamic_flag_key",
+              reason: `${methodName}() uses a non-literal flag key; cannot verify offline snapshot coverage`,
+            });
+          } else {
+            recordReferencedFlag(flagName, line, methodName);
+          }
 
           if (BOOLEAN_FLAG_METHODS.has(methodName)) {
             return;

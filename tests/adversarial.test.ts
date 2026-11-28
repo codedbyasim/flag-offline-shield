@@ -782,4 +782,48 @@ export async function boot(environmentID: string) {
     expect(okSmoke.verify.json?.appRuntime).toBe("passed");
     expect(okSmoke.verify.json?.smoke?.command).toBe(smokeCmd);
   });
+
+  it("dynamic non-literal flag keys in getValue(k) and hasFeature(k) are reported under unverified and fail verify-outage", () => {
+    const dynGetValue = runTempCase(
+      {
+        "src/app.ts": `import { createFlagsmithInstance } from "flagsmith/isomorphic";
+import snapshot from "../public/flags.json";
+export async function boot(environmentID: string, k: string) {
+  const client = createFlagsmithInstance();
+  try { await client.init({ environmentID, defaultFlags: snapshot.flags }); } catch {}
+  return client.getValue(k) ?? "";
+}
+`,
+      },
+      { flags: { promo: { id: 1, enabled: true, value: "SAVE10" } } },
+      [{ name: "promo", enabled: true, value: "SAVE10" }]
+    );
+    expect(dynGetValue.drift.json?.unverified?.map((u) => u.kind)).toContain(
+      "dynamic_flag_key"
+    );
+    expect(dynGetValue.verify.status).not.toBe(0);
+    expect(dynGetValue.verify.json?.passed).toBe(false);
+    expect(dynGetValue.verify.json?.sdkAndStaticCheck).toBe("failed");
+
+    const dynHasFeature = runTempCase(
+      {
+        "src/app.ts": `import { createFlagsmithInstance } from "flagsmith/isomorphic";
+import snapshot from "../public/flags.json";
+export async function boot(environmentID: string, k: string) {
+  const client = createFlagsmithInstance();
+  try { await client.init({ environmentID, defaultFlags: snapshot.flags }); } catch {}
+  return client.hasFeature(k);
+}
+`,
+      },
+      { flags: { promo: { id: 1, enabled: true, value: "SAVE10" } } },
+      [{ name: "promo", enabled: true, value: "SAVE10" }]
+    );
+    expect(dynHasFeature.drift.json?.unverified?.map((u) => u.kind)).toContain(
+      "dynamic_flag_key"
+    );
+    expect(dynHasFeature.verify.status).not.toBe(0);
+    expect(dynHasFeature.verify.json?.passed).toBe(false);
+    expect(dynHasFeature.verify.json?.sdkAndStaticCheck).toBe("failed");
+  });
 });
