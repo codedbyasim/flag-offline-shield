@@ -21,3 +21,9 @@ coverage/
 # TypeScript incremental build info
 *.tsbuildinfo
 tsconfig.tsbuildinfo
+
+# Local-only notes and tooling
+docs/DEMO_VIDEO_SCRIPT.md
+scripts/open-shield-pr.mjs
+.gemini/
+*.local.md

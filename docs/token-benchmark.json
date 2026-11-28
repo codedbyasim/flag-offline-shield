@@ -1,6 +1,6 @@
 {
   "status": "measured",
-  "generatedAt": "2026-11-28T18:09:17.897Z",
+  "generatedAt": "2026-11-28T18:27:29.588Z",
   "measurementSource": "live-flagsmith-cli",
   "tokenEstimationMethod": "ceil(utf8Bytes / 4) — byte-length heuristic estimate, not an exact model tokenizer count",
   "flagCount": 3,
@@ -19,8 +19,8 @@
   },
   "referenceDocs": {
     "references/scanner-limitations.md": {
-      "bytes": 3870,
-      "estimatedTokens": 968
+      "bytes": 3890,
+      "estimatedTokens": 973
     },
     "references/troubleshooting-and-rollback.md": {
       "bytes": 2546,
@@ -62,7 +62,7 @@
     "totalEstimatedTokens": 2008
   },
   "withAllReferencesTotal": {
-    "totalBytes": 14445,
-    "totalEstimatedTokens": 3612
+    "totalBytes": 14465,
+    "totalEstimatedTokens": 3617
   }
 }

@@ -10,7 +10,6 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "benchmark:tokens": "node scripts/benchmark-tokens.mjs",
-    "pr:dry-run": "node scripts/open-shield-pr.mjs --dry-run",
     "audit:flags": "node skills/flag-offline-shield/scripts/check-drift.mjs --src ./src --snapshot ./public/flags.json"
   },
   "dependencies": {
