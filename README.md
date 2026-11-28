@@ -46,7 +46,7 @@ If targeting your own Flagsmith project, run `flagsmith init` to update `flagsmi
 # Compact TypeScript AST & live Flagsmith drift audit
 npm run audit:flags
 
-# Full Vitest suite (29 tests across 5 test files)
+# Full Vitest suite (31 tests across 5 test files)
 npm test
 
 # Standalone outage check against a patched source directory (exits 0)
@@ -70,7 +70,7 @@ npm run dev
 | :--- | :--- | :--- |
 | **CLI Audit** (`scripts/audit-flags.sh`, `scripts/check-drift.mjs`) | `flagsmith flag list --json --jq '[.[] \| {name: .feature, enabled, value}]'` | Projects `{name, enabled, value}` only; fails non-zero on empty, non-JSON, or non-array stdout (guarding against `@flagsmith/cli` v2.0.0 exit-0 failures). |
 | **Snapshot Baking** (`scripts/bake-snapshot.mjs`, `/api/sync-snapshot`) | `flagsmith eval --js` (with `--sdk-api-url` when `FLAGSMITH_SDK_API_URL` is set) | Validates `{ api, flags }` JSON and writes atomically so failed CLI calls never overwrite `public/flags.json`. |
-| **SDK Runtime & Outage Check** (`src/lib/flagsmith-clients.ts`, `scripts/verify-outage.mjs`) | `flagsmith/isomorphic` (`createFlagsmithInstance`, `defaultFlags`, `FlagSource`) | Uses `fetch` in Node and browsers; verifies local mock HTTP `SERVER` positive control and `DEFAULT_FLAGS` failover against `http://127.0.0.1:1/api/v1/`, plus fails if `--src` has unprotected SDK inits. `hasFeature()` always returns a `boolean` (`false` when absent; `{ fallback: true }` opts into fail-open). |
+| **SDK Runtime & Outage Check** (`src/lib/flagsmith-clients.ts`, `scripts/verify-outage.mjs`) | `flagsmith/isomorphic` (`createFlagsmithInstance`, `defaultFlags`, `FlagSource`) | Uses `fetch` in Node and browsers; verifies local mock HTTP `SERVER` positive control and `DEFAULT_FLAGS` failover against `http://127.0.0.1:1/api/v1/`, fails if `--src` has `0` SDK inits or any init lacking offline defaults/rejection handling (`try/catch` or `.catch()`). `hasFeature()` always returns a `boolean` (`false` when absent; `{ fallback: true }` opts into fail-open). |
 | **Portable Agent Skill** ([skills/flag-offline-shield/](skills/flag-offline-shield/SKILL.md)) | `SKILL.md` (5,683 B) + `references/` + 4 scripts + `LICENSE` | Tested in an isolated temp repo ([tests/skill-portability.test.ts](tests/skill-portability.test.ts)); companion sample app repo: https://github.com/codedbyasim/flag-offline-shield-sample-app. |
 | **CI Workflow** ([.github/workflows/flag-offline-shield.yml](.github/workflows/flag-offline-shield.yml)) | `Flagsmith/setup-cli@v1` | Runs typecheck, lint, `npm test`, `verify-outage.mjs`, and `check-drift.mjs`. |
 
@@ -91,16 +91,16 @@ Measured by `npm run benchmark:tokens` against the live 3-flag Flagsmith project
 | `scripts/bake-snapshot.mjs` output | `265` B | `~67` |
 | `scripts/verify-outage.mjs` output | `1,104` B | `~276` |
 | **`SKILL.md` + 4 Script Outputs Total** | **`8,239` B** | **`~2,060`** |
-| `references/scanner-limitations.md` (on-demand) | `1,959` B | `~490` |
+| `references/scanner-limitations.md` (on-demand) | `2,638` B | `~660` |
 | `references/troubleshooting-and-rollback.md` (on-demand) | `2,546` B | `~637` |
-| **`SKILL.md` + All References + 4 Script Outputs** | **`12,744` B** | **`~3,186`** |
+| **`SKILL.md` + All References + 4 Script Outputs** | **`13,423` B** | **`~3,356`** |
 
 ---
 
 ## Limitations
 
 See [skills/flag-offline-shield/references/scanner-limitations.md](skills/flag-offline-shield/references/scanner-limitations.md) for the complete list:
-- **AST scanner (`scripts/check-drift.mjs`)** does not detect dynamic runtime flag keys (`flagName: null`), untyped (`any`) cross-file SDK instances, fallbacks applied in outer callers, cross-file init config objects, non-JS/TS SDKs, or semantic correctness of fallback values.
+- **AST scanner (`scripts/check-drift.mjs`)** does not detect dynamic runtime flag keys (`flagName: null`), untyped (`any`) cross-file SDK instances, fallbacks applied in outer callers, cross-file init config objects, fire-and-forget `init()` calls or promises tracked across variable assignments, non-JS/TS SDKs, or semantic correctness of fallback values.
 - **Outage check (`scripts/verify-outage.mjs`)** inspects `--src` for unprotected SDK inits and tests `flagsmith/isomorphic` against a local mock server and dead endpoint, but does **not** execute the target app's own runtime functions or React render tree (pair with an app-level smoke test).
 - **External dependencies when copying `skills/flag-offline-shield/`:** requires `@flagsmith/cli` v2+, Node.js 18+, `typescript`, `flagsmith` v9+ (`flagsmith/isomorphic`), `git`, and `gh`.
 - **Server-side `flagsmith environment document`:** contains server-side rules/segments and must **never** be committed to a public repository.
