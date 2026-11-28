@@ -47,6 +47,14 @@ export function TokenBenchmarkCard({ benchmark }: TokenBenchmarkCardProps) {
     withAllReferencesTotal,
   } = benchmark;
 
+  const includedSet = new Set(
+    skillPromptAndScriptOutputsTotal.includedComponents
+  );
+  const includedScriptCount =
+    skillPromptAndScriptOutputsTotal.includedComponents.filter((item) =>
+      item.startsWith("scripts/")
+    ).length;
+
   const filteredWidthPct =
     cliFlagList.unfilteredBytes > 0
       ? Math.max(
@@ -157,7 +165,7 @@ export function TokenBenchmarkCard({ benchmark }: TokenBenchmarkCardProps) {
               </tr>
               <tr className="bg-[#111827] font-semibold text-white">
                 <td className="px-2.5 py-2 break-words sm:px-3">
-                  SKILL.md + 4 script outputs
+                  SKILL.md + {includedScriptCount} script outputs
                 </td>
                 <td className="whitespace-nowrap px-2 py-2 text-right sm:px-3">
                   {skillPromptAndScriptOutputsTotal.totalBytes.toLocaleString()}
@@ -169,7 +177,7 @@ export function TokenBenchmarkCard({ benchmark }: TokenBenchmarkCardProps) {
               </tr>
               <tr>
                 <td className="px-2.5 py-2 break-words sm:px-3">
-                  SKILL.md + all references + 4 scripts
+                  SKILL.md + all references + {includedScriptCount} scripts
                 </td>
                 <td className="whitespace-nowrap px-2 py-2 text-right sm:px-3">
                   {withAllReferencesTotal.totalBytes.toLocaleString()}
@@ -208,17 +216,28 @@ export function TokenBenchmarkCard({ benchmark }: TokenBenchmarkCardProps) {
                     ~{skillDoc.estimatedTokens.toLocaleString()}
                   </td>
                 </tr>
-                {Object.entries(scriptOutputs).map(([name, metric]) => (
-                  <tr key={name}>
-                    <td className="px-2 py-1.5 break-all">scripts/{name}</td>
-                    <td className="whitespace-nowrap px-2 py-1.5 text-right">
-                      {metric.bytes.toLocaleString()}
-                    </td>
-                    <td className="whitespace-nowrap px-2 py-1.5 text-right">
-                      ~{metric.estimatedTokens.toLocaleString()}
-                    </td>
-                  </tr>
-                ))}
+                {Object.entries(scriptOutputs).map(([name, metric]) => {
+                  const isIncluded = includedSet.has(`scripts/${name}`);
+                  return (
+                    <tr key={name}>
+                      <td className="px-2 py-1.5 break-all">
+                        scripts/{name}
+                        {!isIncluded && (
+                          <span className="text-slate-400">
+                            {" "}
+                            (optional, not in totals)
+                          </span>
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap px-2 py-1.5 text-right">
+                        {metric.bytes.toLocaleString()}
+                      </td>
+                      <td className="whitespace-nowrap px-2 py-1.5 text-right">
+                        ~{metric.estimatedTokens.toLocaleString()}
+                      </td>
+                    </tr>
+                  );
+                })}
                 {Object.entries(referenceDocs ?? {}).map(([name, metric]) => (
                   <tr key={name}>
                     <td className="px-2 py-1.5 break-all">
