@@ -21,7 +21,9 @@ const snapshot = JSON.parse(
 ) as OfflineSnapshot;
 
 const OUTAGE_ENDPOINT =
-  process.env.FLAGSMITH_OUTAGE_TEST_URL || UNREACHABLE_API_URL;
+  process.env.FLAGSMITH_OUTAGE_URL ||
+  process.env.FLAGSMITH_OUTAGE_TEST_URL ||
+  UNREACHABLE_API_URL;
 
 describe("Flagsmith Outage Resilience (flagsmith/isomorphic: live mock control vs. dead endpoint)", () => {
   let mockServer: http.Server;

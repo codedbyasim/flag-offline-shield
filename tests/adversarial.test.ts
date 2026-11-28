@@ -112,12 +112,16 @@ interface DriftJson {
 
 interface VerifyJson {
   passed: boolean;
+  sdkAndStaticCheck?: "passed" | "failed";
+  appRuntime?: "passed" | "failed" | "not_run";
   reason?: string;
+  smoke?: { command: string; exitCode: number; error?: string };
   appCodeScan: {
     totalInits: number;
     unprotectedInits: Array<{ init: string; reason: string; reasons?: string[] }>;
     unprotectedCalls?: Array<{ call: string; flagName: string | null }>;
     uncoveredFlags?: Array<{ name: string }>;
+    unverified?: Array<{ kind: string; reason: string }>;
   };
 }
 
@@ -377,5 +381,81 @@ export async function check() {
     expect(res.json?.unprotectedCalls[0].flagName).toBe("node_val_flag");
     expect(res.json?.uncoveredFlags?.map((f) => f.name)).toEqual(["node_val_flag"]);
     expect(res.json?.unknownFlags?.map((f) => f.name)).toEqual(["node_val_flag"]);
+  });
+});
+
+describe("verify-outage.mjs Phase 3 honesty and --smoke reporting", () => {
+  it("reports sdkAndStaticCheck='passed' and appRuntime='not_run' when --smoke is omitted", () => {
+    const verify = runVerify<VerifyJson>("case-f-next-line-fallback");
+    expect(verify.status).toBe(0);
+    expect(verify.json?.passed).toBe(true);
+    expect(verify.json?.sdkAndStaticCheck).toBe("passed");
+    expect(verify.json?.appRuntime).toBe("not_run");
+  });
+
+  it("sets FLAGSMITH_OUTAGE_URL and reports appRuntime='passed' when --smoke succeeds", () => {
+    const smokeScript =
+      'node -e "if(process.env.FLAGSMITH_OUTAGE_URL!==\'http://127.0.0.1:59999/api/v1/\')process.exit(2)"';
+    const verify = runVerify<VerifyJson>("case-g-spread-config", [
+      "--smoke",
+      smokeScript,
+    ]);
+    expect(verify.status).toBe(0);
+    expect(verify.json?.passed).toBe(true);
+    expect(verify.json?.sdkAndStaticCheck).toBe("passed");
+    expect(verify.json?.appRuntime).toBe("passed");
+    expect(verify.json?.smoke?.exitCode).toBe(0);
+  });
+
+  it("reports passed=false, sdkAndStaticCheck='passed', appRuntime='failed' when --smoke fails", () => {
+    const verify = runVerify<VerifyJson>("case-f-next-line-fallback", [
+      "--smoke",
+      'node -e "process.exit(1)"',
+    ]);
+    expect(verify.status).not.toBe(0);
+    expect(verify.json?.passed).toBe(false);
+    expect(verify.json?.sdkAndStaticCheck).toBe("passed");
+    expect(verify.json?.appRuntime).toBe("failed");
+    expect(verify.json?.smoke?.exitCode).toBe(1);
+  });
+
+  it("fails verification when unverified items are detected", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "fos-p3-unverified-"));
+    try {
+      const srcDir = path.join(tmpDir, "src");
+      fs.mkdirSync(srcDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(srcDir, "app.ts"),
+        `import { createFlagsmithInstance } from "flagsmith/isomorphic";
+declare const externalConfig: { environmentID: string };
+export async function boot() {
+  const client = createFlagsmithInstance();
+  try { await client.init(externalConfig); } catch {}
+  return client;
+}
+`,
+        "utf8"
+      );
+      const snapPath = path.join(tmpDir, "flags.json");
+      fs.writeFileSync(
+        snapPath,
+        JSON.stringify({ flags: { promo: { id: 1, enabled: true, value: "SAVE10" } } }),
+        "utf8"
+      );
+
+      const res = spawnSync(
+        process.execPath,
+        [VERIFY_OUTAGE, "--src", srcDir, "--snapshot", snapPath],
+        { cwd: ROOT_DIR, encoding: "utf8" }
+      );
+      const json = parseJsonSafe<VerifyJson>(res.stdout ?? "");
+      expect(res.status).not.toBe(0);
+      expect(json?.passed).toBe(false);
+      expect(json?.sdkAndStaticCheck).toBe("failed");
+      expect(json?.appRuntime).toBe("not_run");
+      expect(json?.appCodeScan.unverified?.length).toBeGreaterThan(0);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });
