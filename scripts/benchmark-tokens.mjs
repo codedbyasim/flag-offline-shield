@@ -331,16 +331,16 @@ function main() {
   };
 
   // 4. Explicit scoped totals (does NOT claim to include target-repo file reads, git diff, or chat prose)
-  const scriptsTotalBytes = Object.values(scriptOutputs).reduce(
-    (sum, m) => sum + m.bytes,
-    0
-  );
+  const workflowScriptsBytes =
+    scriptOutputs["check-drift.mjs"].bytes +
+    scriptOutputs["bake-snapshot.mjs"].bytes +
+    scriptOutputs["verify-outage.mjs"].bytes;
   const refsTotalBytes = Object.values(referenceDocs).reduce(
     (sum, m) => sum + m.bytes,
     0
   );
 
-  const skillAndScriptsBytes = skillDocMetrics.bytes + scriptsTotalBytes;
+  const skillAndScriptsBytes = skillDocMetrics.bytes + workflowScriptsBytes;
   const withAllRefsBytes = skillAndScriptsBytes + refsTotalBytes;
 
   const report = {
@@ -367,12 +367,12 @@ function main() {
     skillPromptAndScriptOutputsTotal: {
       includedComponents: [
         "skills/flag-offline-shield/SKILL.md",
-        "scripts/audit-flags.sh",
         "scripts/check-drift.mjs",
         "scripts/bake-snapshot.mjs",
         "scripts/verify-outage.mjs",
       ],
       notIncluded: [
+        "scripts/audit-flags.sh (optional standalone script; not invoked in default workflow since check-drift.mjs runs the same query)",
         "references/* (loaded on demand only when troubleshooting or checking limitations)",
         "target repository source file reads and git diff output (varies by target repo)",
         "interactive agent/user chat messages",

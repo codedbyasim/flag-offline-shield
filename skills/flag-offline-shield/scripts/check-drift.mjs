@@ -44,6 +44,7 @@ const srcDir = getArg("--src", "./src");
 const snapshotPath = getArg("--snapshot", "./public/flags.json");
 const liveFilePath = getArg("--live-file", null);
 const failOnFindings = args.includes("--fail-on-findings");
+const verboseOutput = args.includes("--verbose") || args.includes("--pretty");
 const jqExpr = "[.[] | {name: .feature, enabled, value}]";
 
 const FLAGSMITH_MODULE_RE = /^(@flagsmith\/)?flagsmith(\/|$)|^flagsmith-nodejs$/;
@@ -2362,7 +2363,7 @@ function runCli() {
     unverified: scan.unverified,
   };
 
-  console.log(JSON.stringify(report, null, 2));
+  console.log(verboseOutput ? JSON.stringify(report, null, 2) : JSON.stringify(report));
 
   if (
     failOnFindings &&

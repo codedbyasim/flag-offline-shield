@@ -71,6 +71,7 @@ const outageUrl = getArg(
 );
 const envKey = getArg("--env-key", "offline-shield-verify");
 const smokeCmd = getArg("--smoke", null);
+const verboseOutput = args.includes("--verbose");
 
 function assert(condition, message) {
   if (!condition) {
@@ -222,9 +223,9 @@ async function run() {
       appRuntime: "not_run",
       reason: `Found 0 Flagsmith SDK inits in ${srcRel}; verify --src points to your Flagsmith application source.`,
       appCodeScan,
-      notCovered: NOT_COVERED,
+      ...(verboseOutput ? { notCovered: NOT_COVERED } : {}),
     };
-    console.log(JSON.stringify(failureReport, null, 2));
+    console.log(verboseOutput ? JSON.stringify(failureReport, null, 2) : JSON.stringify(failureReport));
     console.error(`Error: ${failureReport.reason}`);
     process.exit(1);
   }
@@ -256,9 +257,9 @@ async function run() {
       appRuntime: "not_run",
       reason,
       appCodeScan,
-      notCovered: NOT_COVERED,
+      ...(verboseOutput ? { notCovered: NOT_COVERED } : {}),
     };
-    console.log(JSON.stringify(failureReport, null, 2));
+    console.log(verboseOutput ? JSON.stringify(failureReport, null, 2) : JSON.stringify(failureReport));
     console.error(`Error: ${reason}`);
     process.exit(1);
   }
@@ -485,10 +486,10 @@ async function run() {
       flagsVerified: flagNames.length,
     },
     ...(smokeResult ? { smoke: smokeResult } : {}),
-    notCovered: NOT_COVERED,
+    ...(verboseOutput ? { notCovered: NOT_COVERED } : {}),
   };
 
-  console.log(JSON.stringify(report, null, 2));
+  console.log(verboseOutput ? JSON.stringify(report, null, 2) : JSON.stringify(report));
 
   if (smokeFailed) {
     console.error(`Error: ${smokeFailureReason}`);

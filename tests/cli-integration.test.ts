@@ -378,7 +378,6 @@ export async function initClient() {
     ]);
     expect(bench.skillPromptAndScriptOutputsTotal.totalBytes).toBe(
       bench.skillDoc.bytes +
-        bench.scriptOutputs["audit-flags.sh"].bytes +
         bench.scriptOutputs["check-drift.mjs"].bytes +
         bench.scriptOutputs["bake-snapshot.mjs"].bytes +
         bench.scriptOutputs["verify-outage.mjs"].bytes

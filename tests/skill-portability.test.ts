@@ -126,6 +126,7 @@ export async function boot() {
       { cwd: isolatedRepoDir, encoding: "utf8" }
     );
     expect(driftRes.status).toBe(0);
+    expect(driftRes.stdout.trim()).not.toContain("\n");
     const drift = JSON.parse(driftRes.stdout);
     expect(drift.summary.drifted).toBe(1);
     expect(drift.summary.unprotectedInits).toBe(1);
@@ -144,11 +145,11 @@ export async function boot() {
       { cwd: isolatedRepoDir, encoding: "utf8" }
     );
     expect(unpatchedOutageRes.status).not.toBe(0);
+    expect(unpatchedOutageRes.stdout.trim()).not.toContain("\n");
     const unpatchedReport = JSON.parse(unpatchedOutageRes.stdout);
     expect(unpatchedReport.passed).toBe(false);
     expect(unpatchedReport.appCodeScan.unprotectedInits).toHaveLength(1);
-    expect(Array.isArray(unpatchedReport.notCovered)).toBe(true);
-    expect(unpatchedReport.notCovered.length).toBeGreaterThan(0);
+    expect(unpatchedReport.notCovered).toBeUndefined();
 
     // 2. Missing --src MUST fail
     const missingSrcRes = spawnSync(
@@ -234,15 +235,35 @@ export async function boot() {
       { cwd: isolatedRepoDir, encoding: "utf8" }
     );
     expect(outageRes.status).toBe(0);
+    expect(outageRes.stdout.trim()).not.toContain("\n");
     const outage = JSON.parse(outageRes.stdout);
     expect(outage.passed).toBe(true);
+    expect(outage.sdkAndStaticCheck).toBe("passed");
+    expect(outage.appRuntime).toBe("not_run");
     expect(outage.appCodeScan.unprotectedInits).toHaveLength(0);
     expect(outage.positiveControl.sdkSource).toBe("SERVER");
     expect(outage.unprotectedOutage.sdkSource).toBe("NONE");
     expect(outage.shieldedOutage.sdkSource).toBe("DEFAULT_FLAGS");
     expect(outage.shieldedOutage.flagsVerified).toBe(2);
-    expect(Array.isArray(outage.notCovered)).toBe(true);
-    expect(outage.notCovered.length).toBeGreaterThan(0);
+    expect(outage.notCovered).toBeUndefined();
+
+    // 4b. With --verbose, verify-outage.mjs includes notCovered
+    const verboseOutageRes = spawnSync(
+      process.execPath,
+      [
+        path.join(copiedSkillDir, "scripts", "verify-outage.mjs"),
+        "--src",
+        "./src",
+        "--snapshot",
+        "./public/flags.json",
+        "--verbose",
+      ],
+      { cwd: isolatedRepoDir, encoding: "utf8" }
+    );
+    expect(verboseOutageRes.status).toBe(0);
+    const verboseOutage = JSON.parse(verboseOutageRes.stdout);
+    expect(Array.isArray(verboseOutage.notCovered)).toBe(true);
+    expect(verboseOutage.notCovered.length).toBeGreaterThan(0);
 
     // 5. Directory with TS file(s) but 0 Flagsmith SDK inits MUST FAIL
     const zeroInitDir = path.join(isolatedRepoDir, "zero-init-src");
