@@ -4,6 +4,8 @@ A portable Flagsmith Agent Skill and Next.js 15 Control Room that audit JS/TS Fl
 
 **Hackathon Track:** Track 04: Flagsmith Agent Skills (primary) · Track 02: AI Agents & Feature Flags (secondary)
 
+**Demo video:** https://youtu.be/wbjN1iarHcc
+
 ---
 
 ## Control Room During Simulated Outage
@@ -170,6 +172,8 @@ Measured by `npm run benchmark:tokens` against the live 3-flag Flagsmith project
 | **`SKILL.md` + All References + 3 Workflow Scripts Total** | **`14,445` B** | **`~3,612`** |
 | `scripts/audit-flags.sh` output *(optional, not in totals)* | `184` B | `~46` |
 
+**Sample-app run:** the totals above are the repo benchmark (audit of the Control Room `./src`, outage check on the patched fixture, audit counted once). For the [sample app](https://github.com/codedbyasim/flag-offline-shield-sample-app), `SKILL.md` plus the audit, bake, verify and re-audit outputs come to about `~2,257` estimated tokens (`9,028` B). Script outputs were re-measured with test flag data; the bake figure is taken from the benchmark.
+
 ---
 
 ## Limitations
@@ -186,6 +190,6 @@ See [skills/flag-offline-shield/references/scanner-limitations.md](skills/flag-o
 
 ## AI Assistance Used & License
 
-Developed with assistance from Google Antigravity / Gemini for scaffolding, AST scanner hardening, test suites, UI components, and documentation. Tests, typecheck, lint, build, `check-drift.mjs`, `verify-outage.mjs --smoke`, and `npm run benchmark:tokens` were run locally; the audit script and token benchmark used a live Flagsmith project.
+Developed with assistance from Google Antigravity (Gemini 4 Carbon and Gemini 4 Neon) for scaffolding, AST scanner hardening, test suites, UI components, and documentation. Tests, typecheck, lint, build, `check-drift.mjs`, `verify-outage.mjs --smoke`, and `npm run benchmark:tokens` were run locally; the audit script and token benchmark used a live Flagsmith project.
 
 **License:** MIT — see [LICENSE](LICENSE).
